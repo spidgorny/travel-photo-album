@@ -88,6 +88,10 @@ Route handlers in `app/api/**` are thin adapters over the filesystem and metadat
 - **BullMQ queue state** lives in Redis and is persisted locally in `./redis`
 - **Search engine** runs in Typesense over HTTP on port `8108` when Docker services are enabled
 
+The storage overview compares entry counts with cached file listings across
+collections. These listings may be incomplete or stale, and storage aliases or
+thumbnail variants can make a ratio exceed 100%.
+
 ### Workers
 
 - `scripts/media-worker.ts` handles thumbnails, EXIF, and metadata persistence
@@ -210,9 +214,11 @@ Important defaults from `.env.example`:
 ### 4. Start the app
 
 The `dev` script starts and waits for the required local Docker services (`typesense`,
-`kvrocks`, and `redis`), then runs Next.js and the local description worker together.
-The worker waits without consuming jobs until Ollama is reachable; configure
-`OLLAMA_BASE_URL` and `OLLAMA_MODEL` and restart the script if either is missing.
+`kvrocks`, and `redis`). It reuses the configured Ollama server if reachable, or starts
+the local Docker Ollama service when the default local server is unavailable. Next.js
+and the description worker run together; the worker waits without consuming jobs if
+Ollama or the configured model is unavailable. Models are not downloaded automatically.
+Docker's Ollama runs on CPU on macOS; host Ollama can use Metal acceleration.
 
 ```bash
 npm run dev
@@ -243,6 +249,8 @@ queued without forcing existing results to be regenerated. The description worke
 must also be running for image descriptions.
 A completed scan means discovery and enqueueing finished, not that downstream media
 and description jobs finished. Scans get up to three attempts with backoff.
+Inaccessible subfolders are skipped and reported in scan progress and logs; an
+inaccessible selected scan root still fails the scan.
 Completed and failed scan jobs are retained up to
 100 each, with up to 100 log lines per job. CLI scan and search-process records
 are bounded and expire after seven days; stale heartbeats are reported unavailable.

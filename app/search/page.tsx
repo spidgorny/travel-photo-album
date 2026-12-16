@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { getConfig } from "../../lib/config/config";
 import { searchPhotoLibrary } from "../../lib/search/search";
 import { AppHeader } from "../_components/app-header";
@@ -10,6 +11,16 @@ import { firstQueryValue, type UISection } from "../_components/ui-types";
 
 interface SearchPageProps {
 	searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}
+
+export async function generateMetadata({ searchParams }: SearchPageProps): Promise<Metadata> {
+	const query = firstQueryValue((await searchParams)?.q)?.trim() ?? "";
+	return {
+		title: query ? `Search: ${query}` : "Search",
+		description: query
+			? `Search your photo archive for ${query}.`
+			: "Search your photo archive by description, city, or person.",
+	};
 }
 
 export default async function SearchPage({ searchParams }: SearchPageProps) {

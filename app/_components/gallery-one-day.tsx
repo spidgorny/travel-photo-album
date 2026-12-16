@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Gallery from "react-photo-gallery";
 import useSWR from "swr";
-import { fetcher } from "../../lib/api/http";
+import { fetcher, freshFetcher } from "../../lib/api/http";
 import { PhashBitmap } from "./phash-bitmap";
 import { MetadataSidebar, PhotoLightbox } from "./photo-lightbox";
 import type { FilesResponse, GalleryPhoto, MetaResponse } from "./ui-types";
@@ -54,7 +54,7 @@ const MAX_PHASH_DISTANCE = 28;
 
 export function GalleryOneDay({ sectionName, folder, date }: GalleryOneDayProps) {
 	const apiUrl = buildApiPath("/api/filesByDate", sectionName, folder, date);
-	const { data, error, mutate } = useSWR<FilesResponse>(apiUrl, fetcher, {
+	const { data, error, mutate } = useSWR<FilesResponse>(apiUrl, freshFetcher, {
 		revalidateOnFocus: false,
 	});
 

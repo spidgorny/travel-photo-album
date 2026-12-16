@@ -76,8 +76,78 @@ test("the worker waits for Ollama without connecting to the queue", async () => 
 		queueConnections++;
 		socket.destroy();
 	});
+
+	test("the worker does not consume jobs when the configured model is missing", async () => {
+		const root = await mkdtemp(
+			path.join(os.tmpdir(), "description-model-wait-"),
+		);
+		let queueConnections = 0;
+		const queue = createTcpServer((socket) => {
+			queueConnections++;
+			socket.destroy();
+		});
+		const ollama = createServer((request, response) => {
+			response.setHeader("Content-Type", "application/json");
+			if (request.url === "/api/tags") {
+				response.end(JSON.stringify({ models: [] }));
+			} else response.writeHead(404).end();
+		});
+		await Promise.all([
+			new Promise<void>((resolve) => queue.listen(0, "127.0.0.1", resolve)),
+			new Promise<void>((resolve) => ollama.listen(0, "127.0.0.1", resolve)),
+		]);
+		const queueAddress = queue.address();
+		const ollamaAddress = ollama.address();
+		assert(queueAddress && typeof queueAddress !== "string");
+		assert(ollamaAddress && typeof ollamaAddress !== "string");
+		const child = spawn(
+			process.execPath,
+			["--import", require.resolve("tsx"), workerScript],
+			{
+				cwd: root,
+				env: {
+					...process.env,
+					OLLAMA_BASE_URL: `http://127.0.0.1:${ollamaAddress.port}`,
+					OLLAMA_MODEL: "test-model",
+					DESCRIPTION_QUEUE_URL: `redis://127.0.0.1:${queueAddress.port}`,
+				},
+				stdio: ["ignore", "pipe", "pipe"],
+			},
+		);
+		try {
+			let output = "";
+			const deadline = Date.now() + 10_000;
+			child.stderr.on("data", (chunk: Buffer) => {
+				output += chunk.toString();
+			});
+			while (
+				!output.includes("model test-model is not installed") &&
+				child.exitCode === null &&
+				Date.now() < deadline
+			) {
+				await new Promise((resolve) => setTimeout(resolve, 100));
+			}
+			assert.match(output, /model test-model is not installed/);
+			assert.equal(child.exitCode, null);
+			assert.equal(queueConnections, 0);
+		} finally {
+			if (child.exitCode === null && child.signalCode === null) {
+				child.kill("SIGTERM");
+				await once(child, "exit");
+			}
+			await Promise.all([
+				new Promise<void>((resolve) => queue.close(() => resolve())),
+				new Promise<void>((resolve) => ollama.close(() => resolve())),
+			]);
+			await rm(root, { recursive: true, force: true });
+		}
+	});
 	const ollama = createServer((_request, response) => {
-		response.writeHead(ollamaReady ? 200 : 503).end();
+		response
+			.writeHead(ollamaReady ? 200 : 503, {
+				"Content-Type": "application/json",
+			})
+			.end(JSON.stringify({ models: [{ name: "test-model:latest" }] }));
 	});
 	await Promise.all([
 		new Promise<void>((resolve) => queue.listen(0, "127.0.0.1", resolve)),

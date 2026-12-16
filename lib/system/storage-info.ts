@@ -1,5 +1,10 @@
-import { getConfig } from "../config/config";
-import { getThumbKvClient, thumbKvPrefix, thumbKvUrl } from "../media/thumb-store";
+import { getConfig, type ConfigSection } from "../config/config";
+import { buildFolderListingKey } from "../media/folder-store";
+import {
+	getThumbKvClient,
+	thumbKvPrefix,
+	thumbKvUrl,
+} from "../media/thumb-store";
 
 export async function getThumbStorageInfo() {
 	const config = getConfig();
@@ -7,11 +12,11 @@ export async function getThumbStorageInfo() {
 
 	return {
 		configuredSections: sections.length,
-		kv: await inspectThumbKv(),
+		kv: await inspectThumbKv(sections),
 	};
 }
 
-async function inspectThumbKv() {
+async function inspectThumbKv(sections: ConfigSection[]) {
 	const client = await getThumbKvClient();
 	if (!client) {
 		return {
@@ -26,20 +31,29 @@ async function inspectThumbKv() {
 			locationEntries: 0,
 			descriptionEntries: 0,
 			phashEntries: 0,
+			cachedFileEntries: null,
+			missingFolderListings: null,
 			totalKeys: null,
 			usedMemoryBytes: null,
 			usedMemoryHuman: null,
 		};
 	}
 
-	const [blobEntries, thumbnailMetaEntries, directoryMetaStats, totalKeys, memory] =
-		await Promise.all([
-			countKeys(client, `${thumbKvPrefix}:blob:*`),
-			countKeys(client, `${thumbKvPrefix}:meta:*`),
-			inspectDirectoryMetaEntries(client),
-			getDbSize(client),
-			getMemoryInfo(client),
-		]);
+	const [
+		blobEntries,
+		thumbnailMetaEntries,
+		directoryMetaStats,
+		cachedFiles,
+		totalKeys,
+		memory,
+	] = await Promise.all([
+		countKeys(client, `${thumbKvPrefix}:blob:*`),
+		countKeys(client, `${thumbKvPrefix}:meta:*`),
+		inspectDirectoryMetaEntries(client),
+		inspectCachedFileEntries(client, sections),
+		getDbSize(client),
+		getMemoryInfo(client),
+	]);
 
 	return {
 		configured: true,
@@ -53,10 +67,105 @@ async function inspectThumbKv() {
 		locationEntries: directoryMetaStats.locationEntries,
 		descriptionEntries: directoryMetaStats.descriptionEntries,
 		phashEntries: directoryMetaStats.phashEntries,
+		cachedFileEntries: cachedFiles.files,
+		missingFolderListings: cachedFiles.missingListings,
 		totalKeys,
 		usedMemoryBytes: memory.usedMemoryBytes,
 		usedMemoryHuman: memory.usedMemoryHuman,
 	};
+}
+
+interface CachedFolderEntry {
+	path: string;
+	isDir: boolean;
+}
+
+export async function inspectCachedFileEntries(
+	client: { mGet: (keys: string[]) => Promise<(string | null)[]> },
+	sections: ConfigSection[],
+) {
+	const pending = sections.map((section) => ({ section, folder: "" }));
+	const visited = new Set<string>();
+	let files = 0;
+	let missingListings = 0;
+	let offset = 0;
+
+	while (offset < pending.length) {
+		const batch = pending.slice(offset, offset + 100);
+		offset += batch.length;
+		const keys = batch.map(({ section, folder }) =>
+			buildFolderListingKey(section.name, folder),
+		);
+		const payloads = await client.mGet(keys);
+		for (let index = 0; index < batch.length; index++) {
+			const { section, folder } = batch[index];
+			const key = keys[index];
+			if (visited.has(key)) continue;
+			visited.add(key);
+			const raw = payloads[index];
+			if (raw === null) {
+				missingListings++;
+				continue;
+			}
+			let entries: unknown;
+			try {
+				entries = JSON.parse(raw);
+			} catch (error) {
+				if (!(error instanceof SyntaxError)) throw error;
+				console.warn("Invalid cached folder listing", {
+					section: section.name,
+					folder,
+				});
+				missingListings++;
+				continue;
+			}
+			if (
+				!Array.isArray(entries) ||
+				!entries.every(
+					(entry): entry is CachedFolderEntry =>
+						typeof entry?.path === "string" &&
+						entry.path.length > 0 &&
+						!entry.path.includes("/") &&
+						!entry.path.includes("\\") &&
+						typeof entry.isDir === "boolean",
+				)
+			) {
+				console.warn("Invalid cached folder listing", {
+					section: section.name,
+					folder,
+				});
+				missingListings++;
+				continue;
+			}
+			let visible = entries
+				.filter((entry) => !entry.path.startsWith("."))
+				.sort((a, b) =>
+					a.path.localeCompare(b.path, undefined, {
+						numeric: true,
+						sensitivity: "base",
+					}),
+				);
+			if (!folder && section.from) {
+				const start = visible.findIndex((entry) => entry.path === section.from);
+				if (start >= 0) visible = visible.slice(start);
+			}
+			if (!folder && section.till) {
+				const end = visible.findIndex((entry) => entry.path === section.till);
+				if (end >= 0) visible = visible.slice(0, end + 1);
+			}
+			for (const entry of visible) {
+				if (entry.isDir) {
+					pending.push({
+						section,
+						folder: folder ? `${folder}/${entry.path}` : entry.path,
+					});
+				} else {
+					files++;
+				}
+			}
+		}
+	}
+	return { files, missingListings };
 }
 
 async function inspectDirectoryMetaEntries(
@@ -139,7 +248,9 @@ async function getDbSize(client: Awaited<ReturnType<typeof getThumbKvClient>>) {
 	}
 }
 
-async function getMemoryInfo(client: Awaited<ReturnType<typeof getThumbKvClient>>) {
+async function getMemoryInfo(
+	client: Awaited<ReturnType<typeof getThumbKvClient>>,
+) {
 	try {
 		const raw = await client.info("memory");
 		return {
@@ -196,7 +307,9 @@ function hasLocation(value: unknown) {
 		return false;
 	}
 	const candidate = value as Record<string, unknown>;
-	return hasNonEmptyString(candidate.label) || hasNonEmptyString(candidate.locality);
+	return (
+		hasNonEmptyString(candidate.label) || hasNonEmptyString(candidate.locality)
+	);
 }
 
 function hasNonEmptyString(value: unknown) {

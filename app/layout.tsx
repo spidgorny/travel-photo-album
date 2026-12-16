@@ -3,7 +3,10 @@ import { ProcessFooter } from "./_components/process-footer";
 import "../styles/globals.css";
 
 export const metadata: Metadata = {
-	title: "Travel Photo Album",
+	title: {
+		default: "Travel Photo Album",
+		template: "%s | Travel Photo Album",
+	},
 	description: "Browse your travel photos by destination, folder, and day.",
 };
 
@@ -14,7 +17,7 @@ interface RootLayoutProps {
 export default function RootLayout({ children }: RootLayoutProps) {
 	return (
 		<html lang="en">
-			<body>
+			<body className="flex min-h-screen flex-col">
 				{children}
 				<ProcessFooter />
 			</body>

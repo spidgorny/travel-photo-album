@@ -1,4 +1,3 @@
-import { DateTime } from "luxon";
 import { NextResponse } from "next/server";
 import invariant from "tiny-invariant";
 import { getConfig, type ConfigSection } from "../../../../lib/config/config";
@@ -38,9 +37,7 @@ export async function GET(request: Request, { params }: RouteContext) {
 			{ sectionInput, sectionId, section, files },
 			{
 				headers: {
-					"Cache-Control": "public, s-maxage=6000",
-					Expires: DateTime.now().plus({ days: 30 }).toHTTP() ?? "",
-					ETag: filePath.join("/"),
+					"Cache-Control": "no-store",
 				},
 			},
 		);

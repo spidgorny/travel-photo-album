@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import useSWR from "swr";
 import { fetcher } from "../../lib/api/http";
 import type { FolderInfoResponse } from "./ui-types";
@@ -14,6 +15,10 @@ interface FolderInfoSidebarProps {
 	folder?: string;
 }
 
+const subscribeToClient = () => () => {};
+const getClientSnapshot = () => true;
+const getServerSnapshot = () => false;
+
 export function FolderInfoSidebar({
 	isOpen,
 	onClose,
@@ -22,6 +27,7 @@ export function FolderInfoSidebar({
 }: FolderInfoSidebarProps) {
 	const apiUrl = sectionName ? buildApiPath("/api/folder-info", sectionName, folder) : null;
 	const { data, error, isLoading, mutate } = useSWR<FolderInfoResponse>(isOpen ? apiUrl : null, fetcher);
+	const isClient = useSyncExternalStore(subscribeToClient, getClientSnapshot, getServerSnapshot);
 
 	useEffect(() => {
 		if (!isOpen) {
@@ -36,7 +42,11 @@ export function FolderInfoSidebar({
 		return () => window.removeEventListener("keydown", onKeyDown);
 	}, [isOpen, onClose]);
 
-	return (
+	if (!isClient) {
+		return null;
+	}
+
+	return createPortal(
 		<div
 			className={`fixed inset-0 z-50 overflow-hidden transition ${
 				isOpen ? "pointer-events-auto" : "pointer-events-none"
@@ -143,7 +153,8 @@ export function FolderInfoSidebar({
 					) : null}
 				</div>
 			</aside>
-		</div>
+		</div>,
+		document.body,
 	);
 }
 

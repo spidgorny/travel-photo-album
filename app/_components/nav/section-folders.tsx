@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
-import { fetcher } from "../../../lib/api/http";
+import { freshFetcher } from "../../../lib/api/http";
 import type { FilesApiEntry, FilesResponse, UISection } from "../ui-types";
 import { buildApiPath, buildHomeHref } from "../url-paths";
 import { ErrorState, getErrorMessage } from "../widget/loading";
@@ -54,6 +54,7 @@ export function SectionFolders({ section, folder = "" }: SectionFoldersProps) {
 
 	return (
 		<div className="space-y-3">
+			<ScanRefresh sectionName={section.name} />
 			<div>
 				<h2 className="text-lg font-semibold text-white">Folders</h2>
 				<p className="text-sm text-slate-400">
@@ -78,6 +79,41 @@ export function SectionFolders({ section, folder = "" }: SectionFoldersProps) {
 	);
 }
 
+function ScanRefresh({ sectionName }: { sectionName: string }) {
+	const { data } = useScans();
+	const { mutate } = useSWRConfig();
+	const seen = useRef<{ section: string; ids: Set<string> }>({
+		section: sectionName,
+		ids: new Set(),
+	});
+
+	useEffect(() => {
+		if (!data) return;
+		if (seen.current.section !== sectionName) {
+			seen.current = { section: sectionName, ids: new Set() };
+		}
+		const completed = data.scans.filter(
+			(scan) =>
+				scan.section === sectionName &&
+				scan.state === "completed" &&
+				!seen.current.ids.has(scan.id),
+		);
+		if (!completed.length) return;
+		for (const scan of completed) seen.current.ids.add(scan.id);
+		void mutate((key) => isSectionListingKey(key, sectionName));
+	}, [data, mutate, sectionName]);
+
+	return null;
+}
+
+export function isSectionListingKey(key: unknown, sectionName: string) {
+	if (typeof key !== "string") return false;
+	return ["/api/files", "/api/filesByDate", "/api/dates"].some((base) => {
+		const prefix = buildApiPath(base, sectionName);
+		return key === prefix || key.startsWith(`${prefix}/`) || key.startsWith(`${prefix}?`);
+	});
+}
+
 interface SubFoldersProps {
 	section: UISection;
 	activeFolder: string;
@@ -90,7 +126,7 @@ export function SubFolders({
 	thePath,
 }: SubFoldersProps) {
 	const requestUrl = buildApiPath("/api/files", section.name, thePath);
-	const { data, error, mutate } = useSWR<FilesResponse>(requestUrl, fetcher);
+	const { data, error, mutate } = useSWR<FilesResponse>(requestUrl, freshFetcher);
 	const files = Array.isArray(data?.files) ? data.files : [];
 	const dirs = files
 		.filter((file): file is FilesApiEntry => Boolean(file?.isDir))
@@ -216,7 +252,6 @@ function FolderNode({
 					</div>
 					<div className="truncate text-xs text-slate-400">{folderPath}</div>
 				</Link>
-				<ScanButton section={section} folderPath={folderPath} />
 			</div>
 			{isOpen && (
 				<SubFolders
@@ -239,25 +274,10 @@ export function ScanButton({
 	label?: string;
 }) {
 	const { data, mutate: refreshScans } = useScans();
-	const { mutate } = useSWRConfig();
 	const [jobId, setJobId] = useState<string | null>(null);
 	const [message, setMessage] = useState("");
 	const [submitting, setSubmitting] = useState(false);
-	const invalidatedId = useRef<string | null>(null);
 	const job = data?.scans.find((scan) => scan.id === jobId);
-
-	useEffect(() => {
-		if (!job || job.state !== "completed" || invalidatedId.current === job.id)
-			return;
-		invalidatedId.current = job.id;
-		void mutate(
-			(key) =>
-				typeof key === "string" &&
-				(key.startsWith("/api/files/") ||
-					key.startsWith("/api/filesByDate/") ||
-					key.startsWith("/api/dates/")),
-		);
-	}, [job, mutate]);
 
 	async function startScan() {
 		setSubmitting(true);
@@ -309,6 +329,9 @@ export function ScanButton({
 				>
 					{message}
 					{job ? ` · ${job.state}${job.failure ? `: ${job.failure}` : ""}` : ""}
+					{job && typeof job.progress === "object" && job.progress.inaccessibleDirectories
+						? ` · ${job.progress.inaccessibleDirectories} inaccessible folder(s)`
+						: ""}
 				</p>
 			) : null}
 		</div>

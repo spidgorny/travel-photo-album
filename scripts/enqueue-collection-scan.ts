@@ -117,7 +117,7 @@ export async function scanCollection({
 		console.log("BullMQ connection OK.");
 		console.log("Scanning folders recursively...");
 
-		const scanStats = { directories: 0, files: 0 };
+		const scanStats = { directories: 0, files: 0, inaccessibleDirectories: 0 };
 		let enqueued = 0;
 		let skipped = 0;
 		const batchEntries = [];
@@ -214,6 +214,12 @@ export async function scanCollection({
 			},
 			async (directory) =>
 				reportProgress(`Scanning ${directory.join("/") || section.name}`),
+			async (directory, error) => {
+				scanStats.inaccessibleDirectories += 1;
+				const message = `Skipped inaccessible folder ${directory.join("/")}: ${error.message}`;
+				console.warn(message);
+				await reportProgress(message, true);
+			},
 		);
 
 		const mediaAdded = await flushBatch(queue, batchEntries, {
@@ -243,8 +249,11 @@ export async function scanCollection({
 		console.log(
 			`Queued ${enqueued} warmup jobs (${skipped} skipped) in ${formatDuration(Date.now() - startedAt)}`,
 		);
+		const warning = scanStats.inaccessibleDirectories
+			? ` ${scanStats.inaccessibleDirectories} inaccessible folder(s); check scan logs.`
+			: "";
 		await reportProgress(
-			"Discovery and enqueue complete; downstream jobs may still be running.",
+			`Discovery and enqueue complete; downstream jobs may still be running.${warning}`,
 			true,
 		);
 		return { ...scanStats, enqueued, skipped };
@@ -277,7 +286,7 @@ async function main() {
 		});
 		await reporter.finish(
 			"completed",
-			`Discovery complete: ${result.files} files, ${result.enqueued} enqueued; downstream jobs may still be running.`,
+			`Discovery complete: ${result.files} files, ${result.enqueued} enqueued, ${result.inaccessibleDirectories} inaccessible folder(s); downstream jobs may still be running.`,
 		);
 	} catch (error) {
 		await reporter.finish(
@@ -356,8 +365,19 @@ async function scanCollectionFiles(
 	scanStats,
 	onFile,
 	onDirectory,
+	onInaccessible,
+	isScanRoot = true,
 ) {
-	const entries = await readScanDirectory(section, rootSegments);
+	let entries;
+	try {
+		entries = await readScanDirectory(section, rootSegments);
+	} catch (error) {
+		if (isScanRoot || (error?.code !== "EPERM" && error?.code !== "EACCES")) {
+			throw error;
+		}
+		await onInaccessible(rootSegments, error);
+		return;
+	}
 	const boundedEntries = boundScanEntries(entries, section, rootSegments);
 	scanStats.directories += 1;
 	await onDirectory(rootSegments);
@@ -375,6 +395,8 @@ async function scanCollectionFiles(
 				scanStats,
 				onFile,
 				onDirectory,
+				onInaccessible,
+				false,
 			);
 			continue;
 		}

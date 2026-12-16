@@ -49,7 +49,7 @@ export function ProcessFooter() {
 	);
 
 	return (
-		<footer className="border-t border-white/10 bg-slate-950/90 px-4 py-3 text-sm text-slate-300">
+		<footer className="sticky bottom-0 z-30 mt-auto max-h-[50dvh] overflow-y-auto border-t border-white/10 bg-slate-950/90 px-4 py-1 text-xs text-slate-300">
 			<div className="mx-auto max-w-[1800px]">
 				<details>
 					<summary className="cursor-pointer rounded text-slate-200 focus-visible:outline focus-visible:outline-sky-400">
@@ -72,17 +72,17 @@ export function ProcessFooter() {
 										.join("")}
 					</summary>
 					{error ? (
-						<p className="mt-2 text-amber-300">
+						<p className="mt-1 text-amber-300">
 							Unable to refresh process status. {error.message}
 						</p>
 					) : null}
 					{scans.error ? (
-						<p className="mt-2 text-amber-300">
+						<p className="mt-1 text-amber-300">
 							Scan status unavailable: {scans.error.message}
 						</p>
 					) : null}
 					{scans.data ? (
-						<div className="mt-3 space-y-2">
+						<div className="mt-1 space-y-0.5">
 							<p className="font-semibold text-white">
 								Scans:{" "}
 								{scans.data.workers
@@ -99,7 +99,7 @@ export function ProcessFooter() {
 								.map((scan) => (
 									<details
 										key={scan.id}
-										className="rounded-lg border border-white/10 p-2"
+										className="border-l border-white/10 pl-2"
 									>
 										<summary className="cursor-pointer break-all">
 											{scan.section}/{scan.folder.join("/") || "(root)"} —{" "}
@@ -110,10 +110,13 @@ export function ProcessFooter() {
 												{scan.progress.directories} folders ·{" "}
 												{scan.progress.files} files · {scan.progress.enqueued}{" "}
 												enqueued · {scan.progress.skipped} skipped
+												{scan.progress.inaccessibleDirectories
+													? ` · ${scan.progress.inaccessibleDirectories} inaccessible folder(s)`
+													: ""}
 											</p>
 										) : null}
 										{scan.logs.length ? (
-											<pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all text-xs">
+											<pre className="max-h-24 overflow-auto whitespace-pre-wrap break-all">
 												{scan.logs.join("\n")}
 											</pre>
 										) : (
@@ -132,13 +135,13 @@ export function ProcessFooter() {
 								.map((process) => (
 									<details
 										key={process.id}
-										className="rounded-lg border border-white/10 p-2"
+										className="border-l border-white/10 pl-2"
 									>
 										<summary className="cursor-pointer break-all">
 											{process.kind}: {process.label} — {process.state}
 										</summary>
 										{process.logs.length ? (
-											<pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all text-xs">
+											<pre className="max-h-24 overflow-auto whitespace-pre-wrap break-all">
 												{process.logs.join("\n")}
 											</pre>
 										) : (
@@ -146,7 +149,7 @@ export function ProcessFooter() {
 										)}
 									</details>
 								))}
-							<p className="text-sm">
+							<p>
 								Search indexer: {searchState}
 								{(searchRun ?? searchService ?? lastSearchRun)?.message
 									? ` — ${(searchRun ?? searchService ?? lastSearchRun)?.message}`
@@ -154,30 +157,28 @@ export function ProcessFooter() {
 							</p>
 						</div>
 					) : null}
-					<div className="mt-3 grid gap-3 md:grid-cols-2">
+					<div className="mt-1 space-y-0.5">
 						{data?.queues.map((queue) => (
 							<section
 								key={queue.label}
-								className="min-w-0 rounded-xl border border-white/10 p-3"
+								className="min-w-0"
 							>
-								<h2 className="font-semibold capitalize text-white">
-									{queue.label} worker: {queue.status}
-								</h2>
-								{!queue.error ? (
-									<p className="mt-1 text-xs text-slate-400">
-										{queue.workers} connected · {queue.active} active ·{" "}
-										{queue.waiting} queued
-									</p>
-								) : null}
-								{queue.error ? (
-									<p className="mt-2 break-words text-amber-300">
-										{queue.error}
-									</p>
-								) : null}
-								{queue.error ? null : queue.jobs.length === 0 ? (
-									<p className="mt-2 text-slate-400">No active jobs.</p>
-								) : (
-									<ul className="mt-2 space-y-3">
+								<div className="flex flex-wrap items-baseline gap-x-2">
+									<h2 className="font-semibold capitalize text-white">
+										{queue.label} worker: {queue.status}
+									</h2>
+									{queue.error ? (
+										<p className="break-words text-amber-300">{queue.error}</p>
+									) : (
+										<p className="text-slate-400">
+											{queue.workers} connected · {queue.active} active ·{" "}
+											{queue.waiting} queued
+											{queue.jobs.length === 0 ? " · No active jobs." : ""}
+										</p>
+									)}
+								</div>
+								{!queue.error && queue.jobs.length > 0 ? (
+									<ul className="space-y-1 pl-2">
 										{queue.jobs.map((job) => (
 											<li key={job.id} className="min-w-0">
 												<p className="break-all font-medium">
@@ -185,7 +186,7 @@ export function ProcessFooter() {
 													{job.file ? `: ${job.file}` : ""}
 												</p>
 												{job.logs.length ? (
-													<pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-black/30 p-2 text-xs">
+													<pre className="max-h-24 overflow-auto whitespace-pre-wrap break-all rounded bg-black/30 px-1">
 														{job.logs.join("\n")}
 													</pre>
 												) : (
@@ -196,16 +197,16 @@ export function ProcessFooter() {
 											</li>
 										))}
 									</ul>
-								)}
+								) : null}
 								{queue.active > queue.jobs.length ? (
-									<p className="mt-2 text-xs text-slate-400">
+									<p className="text-slate-400">
 										Showing {queue.jobs.length} of {queue.active} active jobs.
 									</p>
 								) : null}
 							</section>
 						))}
 					</div>
-					<p className="mt-3 text-xs text-slate-400">
+					<p className="mt-1 text-slate-400">
 						Job logs are not Docker container logs.{" "}
 						<Link className="text-sky-300 underline" href="/queues">
 							Queue dashboard

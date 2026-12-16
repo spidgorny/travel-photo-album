@@ -24,8 +24,4 @@ until curl -sf "${OLLAMA_BASE_URL:-http://host.docker.internal:11434}/api/tags" 
 	sleep 1
 done
 
-if [ -n "${OLLAMA_MODEL:-}" ] && [ "${DESCRIPTION_WORKER_EMBEDDED_OLLAMA:-0}" = "1" ]; then
-	ollama pull "$OLLAMA_MODEL"
-fi
-
 exec npm run worker:description

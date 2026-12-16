@@ -4,7 +4,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"predev": "docker compose up -d --wait typesense kvrocks redis",
+		"predev": "tsx scripts/dev-dependencies.ts",
 		"dev": "tsx scripts/dev.ts",
 		"build": "next build",
 		"start": "next start",

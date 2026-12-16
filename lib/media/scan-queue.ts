@@ -14,6 +14,7 @@ export interface ScanProgress {
 	files: number;
 	enqueued: number;
 	skipped: number;
+	inaccessibleDirectories?: number;
 }
 export interface ScanRecord {
 	id: string;

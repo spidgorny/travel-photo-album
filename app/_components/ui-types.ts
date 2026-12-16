@@ -136,6 +136,8 @@ export interface ThumbStorageInfo {
 		locationEntries: number;
 		descriptionEntries: number;
 		phashEntries: number;
+		cachedFileEntries: number | null;
+		missingFolderListings: number | null;
 		totalKeys: number | null;
 		usedMemoryBytes: number | null;
 		usedMemoryHuman: string | null;

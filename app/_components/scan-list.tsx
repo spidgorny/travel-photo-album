@@ -77,6 +77,9 @@ export function ScanList() {
 								<p className="mt-1 text-sm text-slate-400">
 									{progress.directories} folders · {progress.files} files ·{" "}
 									{progress.enqueued} enqueued · {progress.skipped} skipped
+									{progress.inaccessibleDirectories
+										? ` · ${progress.inaccessibleDirectories} inaccessible folder(s)`
+										: ""}
 								</p>
 							) : null}
 							{scan.failure ? (

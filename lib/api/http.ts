@@ -2,9 +2,9 @@
 // made compatible with useSWR
 import { useCallback, useEffect, useState } from "react";
 
-export const fetcher = async (url) => {
+export const fetcher = async (url, options) => {
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, options);
     const contentType = res.headers.get("content-type") || "";
     const isJson = contentType.includes("application/json");
 
@@ -44,6 +44,8 @@ export const fetcher = async (url) => {
     throw wrappedError;
   }
 };
+
+export const freshFetcher = (url) => fetcher(url, { cache: "no-store" });
 
 export function useFetcher(url, fetcher, options) {
   const [data, setData] = useState();

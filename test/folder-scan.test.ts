@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import fs from "node:fs/promises";
 import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import os from "node:os";
@@ -9,7 +10,7 @@ import { test } from "node:test";
 import { Queue, QueueEvents, Worker } from "bullmq";
 import { Redis } from "ioredis";
 
-test("scans only a safe subtree, deduplicates active scans, and tracks processes", async () => {
+test("scans only a safe subtree, deduplicates active scans, and tracks processes", async (t) => {
 	const root = await mkdtemp(path.join(os.tmpdir(), "photo-scan-test-"));
 	const listener = createServer().listen(0, "127.0.0.1");
 	await once(listener, "listening");
@@ -211,6 +212,7 @@ test("scans only a safe subtree, deduplicates active scans, and tracks processes
 		assert.deepEqual(result, {
 			directories: 2,
 			files: 3,
+			inaccessibleDirectories: 0,
 			enqueued: 2,
 			skipped: 1,
 		});
@@ -299,6 +301,97 @@ test("scans only a safe subtree, deduplicates active scans, and tracks processes
 		});
 		assert.equal(secondRescan.enqueued, 0);
 		assert.equal(secondRescan.skipped, 3);
+
+		await mkdir(path.join(root, "02", "blocked"));
+		await mkdir(path.join(root, "02", "later"));
+		await writeFile(path.join(root, "02", "later", "new.jpg"), "image");
+		await storeFolderListing(
+			section,
+			["02", "blocked"],
+			[{ name: "previous.jpg", isDirectory: () => false }],
+			{ strict: true },
+		);
+		const originalReaddir = fs.readdir;
+		let failureCode = "EPERM";
+		const mockedReaddir = t.mock.method(fs, "readdir");
+		mockedReaddir.mock.mockImplementation(async (directory, options) => {
+			if (directory === path.join(root, "02", "blocked")) {
+				throw Object.assign(new Error(`${failureCode}: permission denied`), {
+					code: failureCode,
+				});
+			}
+			return Reflect.apply(originalReaddir, fs, [directory, options]);
+		});
+		const messages: string[] = [];
+		const partial = await scanCollection({
+			collectionInput: "test",
+			folder: ["02"],
+			sectionOverride: section,
+			sectionIdOverride: 0,
+			onProgress: (_progress, message) => {
+				messages.push(message);
+			},
+		});
+		assert.equal(partial.inaccessibleDirectories, 1);
+		assert.equal(partial.enqueued, 1);
+		assert(
+			messages.some(
+				(message) =>
+					message.includes("02/blocked") && message.includes("EPERM"),
+			),
+		);
+		assert(messages.at(-1)?.includes("1 inaccessible"));
+		assert.equal(
+			(await readStoredFolderListing(section, ["02", "blocked"]))?.[0]?.path,
+			"previous.jpg",
+		);
+		await assert.rejects(
+			scanCollection({
+				collectionInput: "test",
+				folder: ["02", "blocked"],
+				sectionOverride: section,
+				sectionIdOverride: 0,
+			}),
+			/EPERM/,
+		);
+		failureCode = "EACCES";
+		const secondPartial = await scanCollection({
+			collectionInput: "test",
+			folder: ["02"],
+			sectionOverride: section,
+			sectionIdOverride: 0,
+		});
+		assert.equal(secondPartial.inaccessibleDirectories, 1);
+		failureCode = "EIO";
+		await assert.rejects(
+			scanCollection({
+				collectionInput: "test",
+				folder: ["02"],
+				sectionOverride: section,
+				sectionIdOverride: 0,
+			}),
+			/EIO/,
+		);
+		mockedReaddir.mock.restore();
+		await storeFolderListing(
+			section,
+			[],
+			[
+				{ name: "02", isDirectory: () => true },
+				{ name: "03", isDirectory: () => true },
+			],
+			{ strict: true },
+		);
+		await mkdir(path.join(root, "02-new"));
+		await writeFile(path.join(root, "02-new", "new.jpg"), "image");
+		assert(!(await readStoredFolderListing(section, []))?.some((entry) => entry.path === "02-new"));
+		await scanCollection({
+			collectionInput: "test",
+			sectionOverride: section,
+			sectionIdOverride: 0,
+		});
+		assert((await readStoredFolderListing(section, []))?.some((entry) => entry.path === "02-new"));
+		assert.equal((await readStoredFolderListing(section, ["02-new"]))?.[0]?.path, "new.jpg");
 		await worker.close();
 		worker = undefined;
 		const next = await enqueueFolderScan(scans, {

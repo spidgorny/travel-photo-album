@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-	title: "Queue details | Travel Photo Album",
+	title: "Queue details",
 	description: "Inspect media and description queue health, backlog, and processing totals.",
 };
 

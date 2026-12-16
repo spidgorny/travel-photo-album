@@ -28,6 +28,7 @@ export function InfoSidebar({
 		isOpen ? "/api/storage-info" : null,
 		fetcher,
 	);
+	const cachedFiles = storageData?.storage.kv.cachedFileEntries ?? null;
 
 	useEffect(() => {
 		if (!isOpen) {
@@ -135,28 +136,41 @@ export function InfoSidebar({
 									<MetricCard
 										label="Thumb blobs"
 										value={storageData.storage.kv.blobEntries}
+										total={cachedFiles}
 									/>
 									<MetricCard
 										label="Thumb meta hashes"
 										value={storageData.storage.kv.thumbnailMetaEntries}
+										total={cachedFiles}
 									/>
 									<MetricCard
 										label="Directory meta keys"
 										value={storageData.storage.kv.directoryMetaKeys}
+										total={cachedFiles}
 									/>
 									<MetricCard
 										label="Indexed files"
 										value={storageData.storage.kv.fileMetadataEntries}
+										total={cachedFiles}
 									/>
 									<MetricCard
 										label="Descriptions"
 										value={storageData.storage.kv.descriptionEntries}
+										total={cachedFiles}
 									/>
-									<MetricCard label="GPS entries" value={storageData.storage.kv.gpsEntries} />
+									<MetricCard label="GPS entries" value={storageData.storage.kv.gpsEntries} total={cachedFiles} />
 								</div>
 
 								<div className="mt-4 space-y-2 text-sm text-slate-400">
-									<InfoRow label="Total keys" value={formatNullableNumber(storageData.storage.kv.totalKeys)} />
+									<InfoRow label="Cached files" value={formatNullableNumber(cachedFiles)} />
+									<p className="text-xs">
+										Percentages compare stored entries to cached files across collections.
+										Listings may be incomplete or stale; aliases and thumbnail variants can exceed 100%.
+										{storageData.storage.kv.missingFolderListings
+											? ` ${storageData.storage.kv.missingFolderListings} folder listing(s) unavailable.`
+											: ""}
+									</p>
+									<InfoRow label="Total keys" value={formatCountWithPercentage(storageData.storage.kv.totalKeys, cachedFiles)} />
 									<InfoRow
 										label="Used memory"
 										value={
@@ -191,18 +205,22 @@ export function InfoSidebar({
 										<SmallMetric
 											label="Files with location"
 											value={storageData.storage.kv.locationEntries}
+											total={cachedFiles}
 										/>
 										<SmallMetric
 											label="Files with pHash"
 											value={storageData.storage.kv.phashEntries}
+											total={cachedFiles}
 										/>
 										<SmallMetric
 											label="Files with GPS"
 											value={storageData.storage.kv.gpsEntries}
+											total={cachedFiles}
 										/>
 										<SmallMetric
 											label="Files with descriptions"
 											value={storageData.storage.kv.descriptionEntries}
+											total={cachedFiles}
 										/>
 									</div>
 									<div className="rounded-2xl border border-white/10 bg-slate-900/50 p-4 text-sm text-slate-300">
@@ -222,20 +240,24 @@ export function InfoSidebar({
 	);
 }
 
-function MetricCard({ label, value }: { label: string; value: number | string }) {
+function MetricCard({ label, value, total }: { label: string; value: number; total: number | null }) {
 	return (
 		<div className="rounded-2xl border border-white/10 bg-slate-900/55 p-3">
 			<div className="text-xs uppercase tracking-[0.18em] text-slate-500">{label}</div>
-			<div className="mt-2 text-lg font-semibold text-white">{value}</div>
+			<div className="mt-2 text-lg font-semibold text-white">
+				{value} <span className="text-xs font-normal text-slate-400">({formatPercentage(value, total)})</span>
+			</div>
 		</div>
 	);
 }
 
-function SmallMetric({ label, value }: { label: string; value: number | string }) {
+function SmallMetric({ label, value, total }: { label: string; value: number; total: number | null }) {
 	return (
 		<div className="rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2">
 			<div className="text-[11px] uppercase tracking-[0.18em] text-slate-500">{label}</div>
-			<div className="mt-1 text-sm font-medium text-white">{value}</div>
+			<div className="mt-1 text-sm font-medium text-white">
+				{value} <span className="text-xs font-normal text-slate-400">({formatPercentage(value, total)})</span>
+			</div>
 		</div>
 	);
 }
@@ -276,6 +298,16 @@ function formatNullableBytes(bytes: number | null) {
 
 function formatNullableNumber(value: number | null) {
 	return typeof value === "number" ? value.toLocaleString() : "Unavailable";
+}
+
+function formatPercentage(value: number, total: number | null) {
+	return total && total > 0 ? `${((value / total) * 100).toFixed(1)}%` : "N/A";
+}
+
+function formatCountWithPercentage(value: number | null, total: number | null) {
+	return value === null
+		? "Unavailable"
+		: `${formatNullableNumber(value)} (${formatPercentage(value, total)})`;
 }
 
 function formatTimestamp(value: string) {

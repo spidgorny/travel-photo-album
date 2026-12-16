@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getConfig } from "../../../../lib/config/config";
 import {
@@ -13,7 +14,7 @@ interface AlbumPageProps {
 
 export const dynamic = "force-dynamic";
 
-export default async function AlbumPage({ params }: AlbumPageProps) {
+async function getAlbumContext(params: AlbumPageProps["params"]) {
 	const { section, folder = [] } = await params;
 	const decoded = decodePathSegments([section, ...folder]);
 	if (!decoded || !isSafePathSegments(decoded)) {
@@ -27,6 +28,21 @@ export default async function AlbumPage({ params }: AlbumPageProps) {
 	if (!sections.some((item) => item.name === sectionName)) {
 		notFound();
 	}
+
+	return { sections, sectionName, folderSegments };
+}
+
+export async function generateMetadata({ params }: AlbumPageProps): Promise<Metadata> {
+	const { sectionName, folderSegments } = await getAlbumContext(params);
+	const path = [sectionName, ...folderSegments].join("/");
+	return {
+		title: path,
+		description: `Browse photos and videos in ${path}.`,
+	};
+}
+
+export default async function AlbumPage({ params }: AlbumPageProps) {
+	const { sections, sectionName, folderSegments } = await getAlbumContext(params);
 
 	return (
 		<PhotoAlbumShell
