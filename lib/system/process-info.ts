@@ -1,0 +1,135 @@
+import type { Queue } from "bullmq";
+import { getDescriptionQueue } from "../media/description-queue";
+import { getThumbQueue } from "../media/thumb-queue";
+
+export interface ProcessJob {
+	id: string;
+	name: string;
+	file: string | null;
+	startedAt: number | null;
+	logs: string[];
+}
+
+export interface ProcessQueue {
+	label: "media" | "description";
+	status: "running" | "idle" | "unavailable";
+	workers: number;
+	active: number;
+	waiting: number;
+	jobs: ProcessJob[];
+	error?: string;
+}
+
+const pendingReads = new Map<ProcessQueue["label"], Promise<ProcessQueue>>();
+
+function readWithTimeout(label: ProcessQueue["label"], queue: Queue | null) {
+	let pending = pendingReads.get(label);
+	if (!pending) {
+		const source = getProcessQueue(label, queue);
+		pending = new Promise<ProcessQueue>((resolve, reject) => {
+			const timer = setTimeout(
+				() => reject(new Error("Redis did not respond")),
+				3000,
+			);
+			source.then(
+				(value) => {
+					clearTimeout(timer);
+					resolve(value);
+				},
+				(error) => {
+					clearTimeout(timer);
+					reject(error);
+				},
+			);
+		});
+		pendingReads.set(label, pending);
+		void source.then(
+			() => pendingReads.delete(label),
+			() => pendingReads.delete(label),
+		);
+	}
+	return pending;
+}
+
+async function getProcessQueue(
+	label: ProcessQueue["label"],
+	queue: Queue | null,
+): Promise<ProcessQueue> {
+	if (!queue) {
+		return {
+			label,
+			status: "unavailable",
+			workers: 0,
+			active: 0,
+			waiting: 0,
+			jobs: [],
+			error: "Queue is not configured",
+		};
+	}
+
+	const [workers, counts, jobs] = await Promise.all([
+		queue.getWorkers(),
+		queue.getJobCounts("active", "waiting", "delayed"),
+		queue.getJobs(["active"], 0, 19, true),
+	]);
+	const visibleJobs = await Promise.all(
+		jobs.map(async (job): Promise<ProcessJob> => {
+			const filePath: unknown = job.data?.filePath;
+			const file = Array.isArray(filePath)
+				? filePath
+						.filter((part): part is string => typeof part === "string")
+						.join("/")
+				: typeof filePath === "string"
+					? filePath
+					: null;
+			const logs = job.id ? (await queue.getJobLogs(job.id, -20, -1)).logs : [];
+			return {
+				id: job.id ?? "",
+				name: job.name,
+				file: file || null,
+				startedAt: job.processedOn ?? null,
+				logs,
+			};
+		}),
+	);
+	return {
+		label,
+		status:
+			workers.length === 0
+				? "unavailable"
+				: counts.active > 0
+					? "running"
+					: "idle",
+		workers: workers.length,
+		active: counts.active ?? 0,
+		waiting: (counts.waiting ?? 0) + (counts.delayed ?? 0),
+		jobs: visibleJobs,
+	};
+}
+
+export async function getProcessInfo() {
+	const [media, description] = await Promise.all([
+		getThumbQueue(),
+		getDescriptionQueue(),
+	]);
+	const queues = await Promise.allSettled([
+		readWithTimeout("media", media),
+		readWithTimeout("description", description),
+	]);
+	return queues.map((result, index): ProcessQueue =>
+		result.status === "fulfilled"
+			? result.value
+			: {
+					label: index === 0 ? "media" : "description",
+					status: "unavailable",
+					workers: 0,
+					active: 0,
+					waiting: 0,
+					jobs: [],
+					error:
+						result.reason instanceof Error
+							? result.reason.message
+							: String(result.reason),
+				},
+	);
+}

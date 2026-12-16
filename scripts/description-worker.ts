@@ -3,6 +3,7 @@ import "../lib/system/load-env.ts";
 import process from "process";
 import { Queue, Worker } from "bullmq";
 import { closeRedisClient } from "../lib/system/cache.ts";
+import { writeJobLog } from "../lib/system/job-log.ts";
 import {
 	createDescriptionQueueConnection,
 } from "../lib/media/description-queue.ts";
@@ -35,7 +36,17 @@ const activeDescriptionStartedAt = new Map();
 
 const worker = new Worker(
 	descriptionQueueName,
-	async (job) => processDescriptionJob(job.name, job.data),
+	async (job) => {
+		await writeJobLog(queue, job, `Started ${job.name}`);
+		try {
+			const result = await processDescriptionJob(job.name, job.data);
+			await writeJobLog(queue, job, `Completed${result?.reason ? `: ${result.reason}` : ""}`);
+			return result;
+		} catch (error) {
+			await writeJobLog(queue, job, `Failed: ${error instanceof Error ? error.message : String(error)}`);
+			throw error;
+		}
+	},
 	{
 		connection,
 		concurrency,

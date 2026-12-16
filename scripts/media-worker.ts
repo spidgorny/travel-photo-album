@@ -3,6 +3,7 @@ import "../lib/system/load-env.ts";
 import process from "process";
 import { Queue, Worker } from "bullmq";
 import { closeRedisClient } from "../lib/system/cache.ts";
+import { writeJobLog } from "../lib/system/job-log.ts";
 import {
 	getMediaQueueConnection,
 	getWorkerConcurrency,
@@ -25,7 +26,21 @@ const stepAverages = new Map();
 
 const worker = new Worker(
 	mediaQueueName,
-	async (job) => processMediaJob(job.name, job.data),
+	async (job) => {
+		await writeJobLog(queue, job, `Started ${job.name}`);
+		try {
+			const result = await processMediaJob(job.name, job.data);
+			const steps = Array.isArray(result?.pipeline?.steps) ? result.pipeline.steps : [];
+			for (const step of steps) {
+				await writeJobLog(queue, job, `${step.label}: ${step.status}${step.detail ? ` — ${step.detail}` : ""}`);
+			}
+			await writeJobLog(queue, job, "Completed");
+			return result;
+		} catch (error) {
+			await writeJobLog(queue, job, `Failed: ${error instanceof Error ? error.message : String(error)}`);
+			throw error;
+		}
+	},
 	{
 		connection: getMediaQueueConnection(),
 		concurrency: getWorkerConcurrency(),

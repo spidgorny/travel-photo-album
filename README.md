@@ -206,19 +206,28 @@ Important defaults from `.env.example`:
 
 ### 4. Start the app
 
+The `dev` script starts and waits for the required local Docker services (`typesense`,
+`kvrocks`, and `redis`) before starting Next.js.
+
 ```bash
 npm run dev
 ```
 
 Then open <http://localhost:3000>.
 
-## Optional services with Docker
+## Optional workers with Docker
 
-Bring up the local services and workers:
+The required local services are started automatically by `npm run dev`. To also run the
+background workers and search indexer, start them with:
 
 ```bash
 docker compose up -d typesense kvrocks redis media-worker description-worker search-indexer
 ```
+
+The **Processes** footer shows connected media and description workers, their active
+jobs, and bounded per-job logs. These are not Docker container logs; jobs started
+before the workers are restarted with this version may have no logs. The footer does
+not yet show scan commands or the search indexer.
 
 What each service does:
 
