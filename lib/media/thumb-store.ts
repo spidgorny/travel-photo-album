@@ -58,6 +58,50 @@ function buildThumbKeys(sectionName, filePath, variant) {
 	};
 }
 
+export function getThumbVariantRegistryKey(sectionName, filePath) {
+	const hash = crypto.createHash("sha1")
+		.update(JSON.stringify({ sectionName, filePath: filePath.join("/") }))
+		.digest("hex");
+	return `${thumbKvPrefix}:variants:v1:${hash}`;
+}
+
+export function getThumbSectionRegistryKey(sectionName) {
+	const hash = crypto.createHash("sha1").update(JSON.stringify(sectionName)).digest("hex");
+	return `${thumbKvPrefix}:thumb-section:v1:${hash}`;
+}
+
+const writeThumbScript = `
+local metaType = redis.call("TYPE", KEYS[2]).ok
+local registryType = redis.call("TYPE", KEYS[3]).ok
+local sectionType = redis.call("TYPE", KEYS[4]).ok
+if metaType ~= "none" and metaType ~= "hash" then
+	return redis.error_reply("Thumbnail metadata has an invalid type")
+end
+if registryType ~= "none" and registryType ~= "set" then
+	return redis.error_reply("Thumbnail variant registry has an invalid type")
+end
+if sectionType ~= "none" and sectionType ~= "set" then
+	return redis.error_reply("Thumbnail section registry has an invalid type")
+end
+if ARGV[1] == "1" then redis.call("SET", KEYS[1], ARGV[2]) end
+for i = 5, #ARGV, 2 do redis.call("HSET", KEYS[2], ARGV[i], ARGV[i + 1]) end
+redis.call("SADD", KEYS[3], ARGV[3])
+redis.call("SADD", KEYS[4], ARGV[4])
+return 1
+`;
+
+async function writeThumbRecord(client, sectionName, filePath, variant, metadata, encoded) {
+	const resolvedVariant = normalizeThumbVariant(variant);
+	const { blobKey, metaKey } = buildThumbKeys(sectionName, filePath, resolvedVariant);
+	const fields = Object.entries(metadata)
+		.filter(([, value]) => value !== undefined && value !== null)
+		.flatMap(([key, value]) => [key, String(value)]);
+	await client.eval(writeThumbScript, {
+		keys: [blobKey, metaKey, getThumbVariantRegistryKey(sectionName, filePath), getThumbSectionRegistryKey(sectionName)],
+		arguments: [encoded === undefined ? "0" : "1", encoded ?? "", resolvedVariant, filePath.join("/"), ...fields],
+	});
+}
+
 function normalizeThumbVariant(variant = `w${thumbnailTargetWidth}-jpeg`) {
 	return typeof variant === "string" && variant.trim().length
 		? variant.trim()
@@ -257,14 +301,7 @@ async function setThumbMeta(sectionName, filePath, metadata, variant) {
 		return;
 	}
 	try {
-		const { metaKey } = buildThumbKeys(sectionName, filePath, variant);
-		const normalized = Object.fromEntries(
-			Object.entries(metadata).filter(([, value]) => value !== undefined && value !== null),
-		);
-		if (!Object.keys(normalized).length) {
-			return;
-		}
-		await client.hSet(metaKey, normalized);
+		await writeThumbRecord(client, sectionName, filePath, variant, metadata, undefined);
 	} catch (error) {
 		thumbKvDisabled = true;
 		warnThumbKv("failed writing thumbnail metadata", error);
@@ -318,11 +355,11 @@ export async function storeThumb(sectionName, filePath, thumb, variant) {
 		return false;
 	}
 	try {
-		const { blobKey } = buildThumbKeys(sectionName, filePath, variant);
-		await client.set(blobKey, thumb.buffer.toString("base64"));
-		await setThumbMeta(
+		await writeThumbRecord(
+			client,
 			sectionName,
 			filePath,
+			variant,
 			{
 				mimeType: thumb.mimeType,
 				originalWidth:
@@ -334,7 +371,7 @@ export async function storeThumb(sectionName, filePath, thumb, variant) {
 				dominantColor: thumb.dominantColor ?? undefined,
 				updatedAt: new Date().toISOString(),
 			},
-			variant,
+			thumb.buffer.toString("base64"),
 		);
 		return true;
 	} catch (error) {

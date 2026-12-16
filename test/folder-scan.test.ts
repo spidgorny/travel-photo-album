@@ -83,7 +83,7 @@ test("scans only a safe subtree, deduplicates active scans, and tracks processes
 			await import("../lib/media/scan-processor.ts");
 		const { enqueueFolderScan, closeScanQueue, getScanRecords } =
 			await import("../lib/media/scan-queue.ts");
-		const { closeThumbKvClient, hasStoredSectionThumb, storeThumb } =
+		const { closeThumbKvClient, getThumbSectionRegistryKey, getThumbVariantRegistryKey, getStoredThumb, hasStoredSectionThumb, storeDimensions, storeThumb } =
 			await import("../lib/media/thumb-store.ts");
 		const { readStoredMetaDirectory, readStoredMetaForFile, writeStoredMetaForFile } =
 			await import("../lib/media/file-meta.ts");
@@ -127,6 +127,17 @@ test("scans only a safe subtree, deduplicates active scans, and tracks processes
 			events.waitUntilReady(),
 		]);
 		await client.set("unrelated-existing-data", "keep");
+		const variantPath = ["02", "one.jpg"];
+		assert.equal(await storeThumb(section.name, variantPath, {
+			buffer: Buffer.from("thumb"), mimeType: "image/jpeg", width: 10, height: 20,
+		}, "w42-jpeg"), true);
+		await storeDimensions(section.name, variantPath, { width: 10, height: 20 }, "w84-jpeg");
+		assert.deepEqual(
+			(await client.smembers(getThumbVariantRegistryKey(section.name, variantPath))).sort(),
+			["w42-jpeg", "w84-jpeg"],
+		);
+		assert.deepEqual(await client.smembers(getThumbSectionRegistryKey(section.name)), ["02/one.jpg"]);
+		assert.equal((await getStoredThumb(section.name, variantPath, "w42-jpeg"))?.buffer.toString(), "thumb");
 		const emptySection = { name: "empty", path: path.join(root, "03") };
 		await storeFolderListing(
 			emptySection,
