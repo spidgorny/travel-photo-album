@@ -9,12 +9,14 @@ import { buildHomeHref } from "./url-paths";
 
 interface PhotoAlbumShellProps {
 	sections: UISection[];
+	maxPhashDistance: number;
 	initialSectionQuery?: string;
 	initialFolder?: string;
 }
 
 export function PhotoAlbumShell({
 	sections,
+	maxPhashDistance,
 	initialSectionQuery,
 	initialFolder = "",
 }: PhotoAlbumShellProps) {
@@ -24,7 +26,7 @@ export function PhotoAlbumShell({
 	const locationLabel = folder ? folder.split("/").join(" / ") : "Choose a folder to browse";
 
 	return (
-		<div className="relative overflow-hidden">
+		<div className="relative overflow-clip">
 			<div className="pointer-events-none absolute inset-x-0 top-0 h-64 bg-[radial-gradient(circle_at_top,_rgba(125,211,252,0.18),_transparent_55%)]" />
 			<main className="mx-auto flex min-h-screen w-full max-w-[1800px] flex-col gap-5 px-4 py-5 lg:px-6 xl:px-8">
 				<AppHeader
@@ -54,7 +56,11 @@ export function PhotoAlbumShell({
 										label={folder ? "Scan / rescan folder" : "Scan / rescan collection"}
 									/>
 								</div>
-								<GalleryFor section={section} folder={folder} />
+								<GalleryFor
+									section={section}
+									folder={folder}
+									maxPhashDistance={maxPhashDistance}
+								/>
 							</>
 						) : (
 							<SectionPicker sections={sections} />

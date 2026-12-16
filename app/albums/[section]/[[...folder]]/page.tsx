@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getConfig } from "../../../../lib/config/config";
+import { getMaxPhashDistance } from "../../../../lib/config/phash-distance";
 import {
 	decodePathSegments,
 	isSafePathSegments,
@@ -47,6 +48,7 @@ export default async function AlbumPage({ params }: AlbumPageProps) {
 	return (
 		<PhotoAlbumShell
 			sections={sections}
+			maxPhashDistance={getMaxPhashDistance()}
 			initialSectionQuery={sectionName}
 			initialFolder={folderSegments.join("/")}
 		/>

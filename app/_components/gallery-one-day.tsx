@@ -7,6 +7,7 @@ import Gallery from "react-photo-gallery";
 import useSWR from "swr";
 import { fetcher, freshFetcher } from "../../lib/api/http";
 import { PhashBitmap } from "./phash-bitmap";
+import type { FilenameGroup } from "./filename-navigation";
 import { MetadataSidebar, PhotoLightbox } from "./photo-lightbox";
 import type { FilesResponse, GalleryPhoto, MetaResponse } from "./ui-types";
 import { buildApiPath } from "./url-paths";
@@ -16,6 +17,8 @@ interface GalleryOneDayProps {
 	sectionName: string;
 	folder: string;
 	date: string;
+	maxPhashDistance: number;
+	filenameGroups?: FilenameGroup[];
 }
 
 const FULLSCREEN_THUMB_VARIANT = "w1600-jpeg";
@@ -50,9 +53,13 @@ type PhotoGalleryComponentProps = {
 };
 
 const PhotoGallery = Gallery as unknown as ComponentType<PhotoGalleryComponentProps>;
-const MAX_PHASH_DISTANCE = 28;
-
-export function GalleryOneDay({ sectionName, folder, date }: GalleryOneDayProps) {
+export function GalleryOneDay({
+	sectionName,
+	folder,
+	date,
+	maxPhashDistance,
+	filenameGroups,
+}: GalleryOneDayProps) {
 	const apiUrl = buildApiPath("/api/filesByDate", sectionName, folder, date);
 	const { data, error, mutate } = useSWR<FilesResponse>(apiUrl, freshFetcher, {
 		revalidateOnFocus: false,
@@ -115,7 +122,18 @@ export function GalleryOneDay({ sectionName, folder, date }: GalleryOneDayProps)
 			})),
 		[photoOverrides, photos],
 	);
-	const groupedPhotos = useMemo(() => groupSimilarPhotosForDay(dimensions), [dimensions]);
+	const photoSections = useMemo(() => {
+		if (!filenameGroups) {
+			return [
+				{
+					anchorId: null,
+					label: null,
+					photos: groupSimilarPhotosForDay(dimensions, maxPhashDistance),
+				},
+			];
+		}
+		return groupPhotosByFilename(dimensions, filenameGroups, maxPhashDistance);
+	}, [dimensions, filenameGroups, maxPhashDistance]);
 	const lightboxPhotos = useMemo(() => {
 		if (!lightboxPhotoKeys.length) {
 			return dimensions;
@@ -244,26 +262,39 @@ export function GalleryOneDay({ sectionName, folder, date }: GalleryOneDayProps)
 					<Loading />
 				</div>
 			)}
-			{data && !groupedPhotos.length && (
+			{data && !dimensions.length && (
 				<div className="rounded-3xl border border-dashed border-white/10 bg-slate-950/40 px-4 py-8 text-center text-sm text-slate-400">
 					No photos matched this day.
 				</div>
 			)}
-			{!!groupedPhotos.length && (
-				<PhotoGallery
-					photos={groupedPhotos}
-					direction="column"
-					columns={(containerWidth) => {
-						if (containerWidth >= 1800) return 6;
-						if (containerWidth >= 1400) return 5;
-						if (containerWidth >= 1000) return 4;
-						if (containerWidth >= 700) return 3;
-						return 2;
-					}}
-					margin={2}
-					onClick={openLightbox}
-					renderImage={imageRenderer}
-				/>
+			{photoSections.map((section) =>
+				section.photos.length ? (
+					<section
+						key={section.anchorId ?? date}
+						id={section.anchorId ?? undefined}
+						className="scroll-mt-6"
+					>
+						{section.label ? (
+							<h4 className="mb-3 text-sm font-semibold text-slate-300">
+								{section.label}
+							</h4>
+						) : null}
+						<PhotoGallery
+							photos={section.photos}
+							direction="column"
+							columns={(containerWidth) => {
+								if (containerWidth >= 1800) return 6;
+								if (containerWidth >= 1400) return 5;
+								if (containerWidth >= 1000) return 4;
+								if (containerWidth >= 700) return 3;
+								return 2;
+							}}
+							margin={2}
+							onClick={openLightbox}
+							renderImage={imageRenderer}
+						/>
+					</section>
+				) : null,
 			)}
 			<PhotoLightbox
 				photos={lightboxPhotos}
@@ -310,7 +341,29 @@ export function GalleryOneDay({ sectionName, folder, date }: GalleryOneDayProps)
 	);
 }
 
-function groupSimilarPhotosForDay(photos: GalleryPhoto[]): GroupedGalleryPhoto[] {
+export function groupPhotosByFilename(
+	photos: GalleryPhoto[],
+	filenameGroups: FilenameGroup[],
+	maxPhashDistance: number,
+) {
+	return filenameGroups.map((group) => ({
+		anchorId: group.anchorId,
+		label: group.label,
+		photos: groupSimilarPhotosForDay(
+			group.indices.map((index) => photos[index]),
+			maxPhashDistance,
+		).map((photo) => ({
+			...photo,
+			lightboxIndex: group.indices[photo.lightboxIndex],
+			groupMemberIndices: photo.groupMemberIndices.map((index) => group.indices[index]),
+		})),
+	}));
+}
+
+export function groupSimilarPhotosForDay(
+	photos: GalleryPhoto[],
+	maxPhashDistance: number,
+): GroupedGalleryPhoto[] {
 	if (!photos.length) {
 		return [];
 	}
@@ -347,7 +400,7 @@ function groupSimilarPhotosForDay(photos: GalleryPhoto[]): GroupedGalleryPhoto[]
 				continue;
 			}
 
-			if (hammingDistance(leftHash, rightHash) <= MAX_PHASH_DISTANCE) {
+			if (hammingDistance(leftHash, rightHash) <= maxPhashDistance) {
 				union(leftIndex, rightIndex);
 			}
 		}

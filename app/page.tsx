@@ -1,4 +1,5 @@
 import { getConfig } from "../lib/config/config";
+import { getMaxPhashDistance } from "../lib/config/phash-distance";
 import { PhotoAlbumShell } from "./_components/photo-album-shell";
 import type { UISection } from "./_components/ui-types";
 
@@ -9,5 +10,5 @@ export default function HomePage() {
 		...section,
 		id: index,
 	}));
-	return <PhotoAlbumShell sections={sections} />;
+	return <PhotoAlbumShell sections={sections} maxPhashDistance={getMaxPhashDistance()} />;
 }

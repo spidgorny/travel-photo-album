@@ -142,6 +142,10 @@ The search page groups matches by day and folder so you can find:
 
 Within a day, similar images can be grouped using perceptual hashes so burst shots or near-duplicates do not dominate the timeline.
 
+Set `MAX_PHASH_DISTANCE` in `.env` to an integer from 0 to 64 (default `28`); lower values require greater similarity. Photos are grouped transitively, so members of a group can differ by more than the threshold. Restart the Next.js server after changing `.env` (and recreate the Next.js container if using Docker). An `.env.local` value overrides `.env` for local Next.js.
+
+When a folder contains only undated photos, the gallery instead provides a filename jump bar. Shared filename prefixes are skipped when needed to make the links useful, and similar-photo groups stay within each filename section.
+
 ## Getting started
 
 ### Prerequisites

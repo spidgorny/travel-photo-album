@@ -1,21 +1,23 @@
 "use client";
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { freshFetcher } from "../../lib/api/http";
 import { FolderInfoSidebar } from "./folder-info-sidebar";
+import { getFilenameNavigation, type FilenameGroup } from "./filename-navigation";
 import { GalleryOneDay } from "./gallery-one-day";
 import { buildApiPath, buildDayAnchorId, createGoogleMapsHref } from "./url-paths";
-import type { DatesResponse, DaySummary, UISection } from "./ui-types";
+import type { DatesResponse, DaySummary, FilesResponse, UISection } from "./ui-types";
 import { ErrorState, Loading, getErrorMessage } from "./widget/loading";
 
 interface GalleryForProps {
 	section: UISection;
 	folder?: string;
+	maxPhashDistance: number;
 }
 
-export function GalleryFor({ section, folder = "" }: GalleryForProps) {
+export function GalleryFor({ section, folder = "", maxPhashDistance }: GalleryForProps) {
 	const router = useRouter();
 	const pathname = usePathname();
 	const searchParams = useSearchParams();
@@ -23,6 +25,23 @@ export function GalleryFor({ section, folder = "" }: GalleryForProps) {
 	const datesPath = buildApiPath("/api/dates", section.name, folder);
 	const apiUrl = requestedPage > 1 ? `${datesPath}?page=${requestedPage}` : datesPath;
 	const { data, error, mutate } = useSWR<DatesResponse>(apiUrl, freshFetcher);
+	const isFilenameNavigation = Boolean(
+		data &&
+			(data.pagination?.totalDays ?? Object.keys(data.dates ?? {}).length) === 0 &&
+			normalizeDaySummary(data.undated).count,
+	);
+	const filenameUrl = isFilenameNavigation
+		? buildApiPath("/api/filesByDate", section.name, folder, UNDATED_BUCKET)
+		: null;
+	const { data: filenameData, error: filenameError } = useSWR<FilesResponse>(
+		filenameUrl,
+		freshFetcher,
+		{ revalidateOnFocus: false },
+	);
+	const filenameNavigation = useMemo(
+		() => getFilenameNavigation((filenameData?.files ?? []).map((file) => file.path)),
+		[filenameData],
+	);
 	const [isFolderInfoOpen, setIsFolderInfoOpen] = useState(false);
 
 	if (error && !data) {
@@ -76,7 +95,11 @@ export function GalleryFor({ section, folder = "" }: GalleryForProps) {
 	}
 
 	return (
-		<div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_5.5rem]">
+		<div
+			className={isFilenameNavigation
+				? "grid gap-5 lg:grid-cols-[minmax(0,1fr)_5.5rem]"
+				: "grid gap-5 xl:grid-cols-[minmax(0,1fr)_5.5rem]"}
+		>
 			<FolderInfoSidebar
 				isOpen={isFolderInfoOpen}
 				onClose={() => setIsFolderInfoOpen(false)}
@@ -108,11 +131,15 @@ export function GalleryFor({ section, folder = "" }: GalleryForProps) {
 							</button>
 						</div>
 						<p className="text-sm text-slate-400">
-							Photos are grouped by capture day for quick scanning.
+							{isFilenameNavigation
+								? "Browse photos by filename."
+								: "Photos are grouped by capture day for quick scanning."}
 						</p>
 					</div>
 					<div className="text-sm text-slate-400">
-						{pagination.totalPages > 1
+						{isFilenameNavigation
+							? `${undated.count} photo${undated.count === 1 ? "" : "s"}`
+							: pagination.totalPages > 1
 							? `${pagination.pageDays} day${pagination.pageDays === 1 ? "" : "s"} on this page`
 							: `${dates.length} day${dates.length === 1 ? "" : "s"}${undated.count ? " + undated" : ""}`}
 					</div>
@@ -169,6 +196,7 @@ export function GalleryFor({ section, folder = "" }: GalleryForProps) {
 									sectionName={section.name}
 									folder={folder}
 									date={date}
+									maxPhashDistance={maxPhashDistance}
 									eager={index < EAGER_DAY_COUNT}
 								/>
 							) : null}
@@ -187,6 +215,11 @@ export function GalleryFor({ section, folder = "" }: GalleryForProps) {
 								<p className="text-sm text-slate-400">
 									{undated.count} photo{undated.count === 1 ? "" : "s"}
 								</p>
+								{isFilenameNavigation && filenameNavigation.commonPrefix ? (
+									<p className="text-xs text-slate-500">
+										Filename groups follow the shared prefix “{filenameNavigation.commonPrefix}”.
+									</p>
+								) : null}
 							</div>
 						</div>
 						{!isSSR ? (
@@ -194,7 +227,9 @@ export function GalleryFor({ section, folder = "" }: GalleryForProps) {
 								sectionName={section.name}
 								folder={folder}
 								date={UNDATED_BUCKET}
+								maxPhashDistance={maxPhashDistance}
 								eager={dates.length < EAGER_DAY_COUNT}
+								filenameGroups={isFilenameNavigation ? filenameNavigation.groups : undefined}
 							/>
 						) : null}
 					</section>
@@ -212,38 +247,68 @@ export function GalleryFor({ section, folder = "" }: GalleryForProps) {
 				) : null}
 			</div>
 
-			<aside className="hidden self-start xl:sticky xl:top-5 xl:block">
-				<div className="max-h-[calc(100vh-2.5rem)] overflow-y-auto rounded-[1.25rem] border border-white/10 bg-slate-950/55 p-2 shadow-xl shadow-black/20">
+			<aside
+				className={isFilenameNavigation
+					? "order-first self-start lg:order-none lg:sticky lg:top-5"
+					: "hidden self-start xl:sticky xl:top-5 xl:block"}
+			>
+				<div className="max-h-[calc(100vh-2.5rem)] overflow-auto rounded-[1.25rem] border border-white/10 bg-slate-950/55 p-2 shadow-xl shadow-black/20">
 					<div className="px-1.5 pb-2">
 						<div className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-400">
-							Days
+							{isFilenameNavigation ? "Files" : "Days"}
 						</div>
-						<div className="mt-1 text-xs text-slate-500">Jump to a date</div>
+						<div className="mt-1 text-xs text-slate-500">
+							{isFilenameNavigation ? "Jump by filename" : "Jump to a date"}
+						</div>
 					</div>
-					<nav aria-label="Jump to day" className="space-y-1.5">
-						{dates.map(({ date, count }) => (
-							<a
-								key={`jump:${date}`}
-								href={`#${buildDayAnchorId(date)}`}
-								className="flex items-center justify-between gap-1 rounded-xl border border-white/8 bg-white/[0.03] px-2 py-1.5 text-xs text-slate-300 transition hover:border-sky-300/30 hover:bg-sky-300/10 hover:text-white"
+					{isFilenameNavigation ? (
+						filenameError ? (
+							<p className="px-1.5 text-xs text-slate-400">Filenames unavailable</p>
+						) : !filenameData ? (
+							<p className="px-1.5 text-xs text-slate-400">Loading filenames…</p>
+						) : (
+							<nav
+								aria-label="Jump by filename"
+								className="flex gap-1.5 lg:block lg:space-y-1.5"
 							>
-								<span className="font-medium leading-tight">
-									{formatDateJumpLabel(date, jumpLabelMode)}
-								</span>
-								<span className="text-[11px] text-slate-500">{count}</span>
-							</a>
-						))}
-						{undated.count ? (
-							<a
-								key="jump:undated"
-								href={`#${buildDayAnchorId(UNDATED_BUCKET)}`}
-								className="flex items-center justify-between gap-1 rounded-xl border border-white/8 bg-white/[0.03] px-2 py-1.5 text-xs text-slate-300 transition hover:border-sky-300/30 hover:bg-sky-300/10 hover:text-white"
-							>
-								<span className="font-medium leading-tight">Undated</span>
-								<span className="text-[11px] text-slate-500">{undated.count}</span>
-							</a>
-						) : null}
-					</nav>
+								{filenameNavigation.groups.map((group) => (
+									<a
+										key={group.anchorId}
+										href={`#${group.anchorId}`}
+										className="flex items-center justify-between gap-2 rounded-xl border border-white/8 bg-white/[0.03] px-2 py-1.5 text-xs text-slate-300 transition hover:border-sky-300/30 hover:bg-sky-300/10 hover:text-white"
+									>
+										<span className="font-medium">{group.label}</span>
+										<span className="text-[11px] text-slate-500">{group.indices.length}</span>
+									</a>
+								))}
+							</nav>
+						)
+					) : (
+						<nav aria-label="Jump to day" className="space-y-1.5">
+							{dates.map(({ date, count }) => (
+								<a
+									key={`jump:${date}`}
+									href={`#${buildDayAnchorId(date)}`}
+									className="flex items-center justify-between gap-1 rounded-xl border border-white/8 bg-white/[0.03] px-2 py-1.5 text-xs text-slate-300 transition hover:border-sky-300/30 hover:bg-sky-300/10 hover:text-white"
+								>
+									<span className="font-medium leading-tight">
+										{formatDateJumpLabel(date, jumpLabelMode)}
+									</span>
+									<span className="text-[11px] text-slate-500">{count}</span>
+								</a>
+							))}
+							{undated.count ? (
+								<a
+									key="jump:undated"
+									href={`#${buildDayAnchorId(UNDATED_BUCKET)}`}
+									className="flex items-center justify-between gap-1 rounded-xl border border-white/8 bg-white/[0.03] px-2 py-1.5 text-xs text-slate-300 transition hover:border-sky-300/30 hover:bg-sky-300/10 hover:text-white"
+								>
+									<span className="font-medium leading-tight">Undated</span>
+									<span className="text-[11px] text-slate-500">{undated.count}</span>
+								</a>
+							) : null}
+						</nav>
+					)}
 				</div>
 			</aside>
 		</div>
@@ -260,14 +325,18 @@ interface LazyDayGalleryProps {
 	sectionName: string;
 	folder: string;
 	date: string;
+	maxPhashDistance: number;
 	eager?: boolean;
+	filenameGroups?: FilenameGroup[];
 }
 
 function LazyDayGallery({
 	sectionName,
 	folder,
 	date,
+	maxPhashDistance,
 	eager = false,
+	filenameGroups,
 }: LazyDayGalleryProps) {
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const [shouldLoad, setShouldLoad] = useState(eager);
@@ -304,7 +373,13 @@ function LazyDayGallery({
 	return (
 		<div ref={containerRef}>
 			{shouldLoad ? (
-				<GalleryOneDay sectionName={sectionName} folder={folder} date={date} />
+				<GalleryOneDay
+					sectionName={sectionName}
+					folder={folder}
+					date={date}
+					maxPhashDistance={maxPhashDistance}
+					filenameGroups={filenameGroups}
+				/>
 			) : (
 				<div className="flex min-h-[12rem] items-center justify-center rounded-3xl border border-dashed border-white/10 bg-slate-950/25 px-4 text-sm text-slate-500">
 					Loading this day when it scrolls into view.
