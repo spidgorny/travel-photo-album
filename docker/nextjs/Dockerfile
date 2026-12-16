@@ -36,6 +36,8 @@ RUN --mount=type=cache,target=/usr/local/share/.cache/yarn \
 COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/config.json ./config.json
+COPY --from=builder /app/README.md ./README.md
+COPY --from=builder /app/docs/data-flow.svg ./docs/data-flow.svg
 COPY --from=builder /app/next.config.ts ./next.config.ts
 
 # Run as non-root user

@@ -4,6 +4,8 @@ A self-hosted photo and video browser for large travel archives, built with Next
 
 It is designed for real folders on disk rather than an imported asset database: point a collection at an existing media root, browse by folder and day, open photos or videos in a rich lightbox, inspect EXIF and derived metadata, and backfill missing data incrementally with queue workers.
 
+When the app is running, this documentation is also available at `/readme`.
+
 ## Contents
 
 - [Why this project exists](#why-this-project-exists)
@@ -61,6 +63,8 @@ Drop final screenshots into `docs/screenshots/` and replace the placeholder note
 | `docs/screenshots/09-error-details.png` | Detailed fetch failure state with request URL, status, and retry button. |
 
 ## Architecture at a glance
+
+![Media processing and search workflow](docs/data-flow.svg)
 
 ### Frontend
 

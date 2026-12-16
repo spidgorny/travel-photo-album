@@ -56,6 +56,12 @@ export function AppHeader({
 								>
 									Travel Photo Album
 								</Link>
+								<Link
+									href="/readme"
+									className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs font-semibold uppercase tracking-[0.22em] text-slate-200 transition hover:border-sky-300/30 hover:text-white"
+								>
+									README
+								</Link>
 								<button
 									type="button"
 									onClick={() => setIsInfoOpen(true)}
