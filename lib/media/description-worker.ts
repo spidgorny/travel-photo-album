@@ -112,6 +112,11 @@ async function warmImageDescription(payload) {
 	if (!generatedDescription) {
 		throw new Error("Ollama returned an empty description");
 	}
+	console.log("description_worker.generated_description", {
+		"description_worker.result": "succeeded",
+		"media.file_path": filePath.join("/"),
+		"description": generatedDescription,
+	});
 	const { entry: nextMeta } = await updateStoredMetaForFile(section, filePath, (current) => {
 		if (normalizeStoredDescription(current?.description) !== normalizeStoredDescription(existingMeta?.description)) {
 			throw new Error("Description changed during generation; retry the job");
