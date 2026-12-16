@@ -5,6 +5,8 @@ import {
 	thumbKvPrefix,
 	thumbKvUrl,
 } from "../media/thumb-store";
+import { getLegacyMetadataDirectoryPattern, getMetadataVersion } from "../media/metadata-dao";
+import { listStoredMetaFilePaths, readStoredMetaDirectory } from "../media/file-meta";
 
 export async function getThumbStorageInfo() {
 	const config = getConfig();
@@ -49,7 +51,7 @@ async function inspectThumbKv(sections: ConfigSection[]) {
 	] = await Promise.all([
 		countKeys(client, `${thumbKvPrefix}:blob:*`),
 		countKeys(client, `${thumbKvPrefix}:meta:*`),
-		inspectDirectoryMetaEntries(client),
+		inspectDirectoryMetaEntries(client, sections),
 		inspectCachedFileEntries(client, sections),
 		getDbSize(client),
 		getMemoryInfo(client),
@@ -176,8 +178,9 @@ export async function inspectCachedFileEntries(
 	return { files, missingListings };
 }
 
-async function inspectDirectoryMetaEntries(
+export async function inspectDirectoryMetaEntries(
 	client: Awaited<ReturnType<typeof getThumbKvClient>>,
+	sections: ConfigSection[],
 ) {
 	const stats = {
 		directoryMetaKeys: 0,
@@ -188,8 +191,25 @@ async function inspectDirectoryMetaEntries(
 		phashEntries: 0,
 	};
 
+	if (getMetadataVersion() === "2") {
+		stats.directoryMetaKeys = await countKeys(client, getLegacyMetadataDirectoryPattern());
+		for (const section of sections) {
+			if (section.thumbPath) continue;
+			const folders = new Map<string, string[]>();
+			for (const filePath of await listStoredMetaFilePaths(section)) {
+				const folder = filePath.slice(0, -1);
+				folders.set(JSON.stringify(folder), folder);
+			}
+			for (const folder of folders.values()) {
+				const metadata = await readStoredMetaDirectory(section, [...folder, "meta.json"]);
+				for (const entry of Object.values(metadata)) accumulateMetadataStats(stats, entry);
+			}
+		}
+		return stats;
+	}
+
 	for await (const batch of client.scanIterator({
-		MATCH: `${thumbKvPrefix}:directory-meta:*`,
+		MATCH: getLegacyMetadataDirectoryPattern(),
 		COUNT: 100,
 	})) {
 		const keys = normalizeScanBatch(batch);
@@ -216,22 +236,22 @@ async function inspectDirectoryMetaEntries(
 					continue;
 				}
 
-				stats.fileMetadataEntries += 1;
-				const candidate = metaEntry as Record<string, unknown>;
-				if (hasGps(candidate.GPS)) {
-					stats.gpsEntries += 1;
-				}
-				if (hasLocation(candidate.location)) {
-					stats.locationEntries += 1;
-				}
-				if (hasNonEmptyString(candidate.description)) {
-					stats.descriptionEntries += 1;
-				}
-				if (hasNonEmptyString(candidate.phash)) {
-					stats.phashEntries += 1;
-				}
+				accumulateMetadataStats(stats, metaEntry);
 			}
 		}
+	}
+
+	function accumulateMetadataStats(
+		stats: { fileMetadataEntries: number; gpsEntries: number; locationEntries: number; descriptionEntries: number; phashEntries: number },
+		value: unknown,
+	) {
+		if (!value || typeof value !== "object") return;
+		stats.fileMetadataEntries += 1;
+		const candidate = value as Record<string, unknown>;
+		if (hasGps(candidate.GPS)) stats.gpsEntries += 1;
+		if (hasLocation(candidate.location)) stats.locationEntries += 1;
+		if (hasNonEmptyString(candidate.description)) stats.descriptionEntries += 1;
+		if (hasNonEmptyString(candidate.phash)) stats.phashEntries += 1;
 	}
 
 	return stats;

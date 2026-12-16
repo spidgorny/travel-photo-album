@@ -5,19 +5,28 @@ import { closeRedisClient } from "../lib/system/cache.ts";
 import {
 	closeThumbKvClient,
 	getThumbKvClient,
-	thumbKvPrefix,
 } from "../lib/media/thumb-store.ts";
 import {
 	geocodeGpsCoordinates,
 	normalizeStoredGps,
 } from "../lib/media/file-meta.ts";
 import { compareAndSetMetaBlobs } from "../lib/media/meta-cas.ts";
+import {
+	getLegacyMetadataDirectoryPattern,
+	getMetadataVersion,
+	replaceV2MetadataIfUnchanged,
+	scanV2MetadataEntries,
+} from "../lib/media/metadata-dao.ts";
 
 async function main() {
 	const { force } = parseArgs(process.argv.slice(2));
 	const client = await getThumbKvClient();
 	if (!client) {
 		throw new Error("Kvrocks is not configured or unavailable");
+	}
+	if (getMetadataVersion() === "2") {
+		await indexV2Locations(force);
+		return;
 	}
 
 	let scannedKeys = 0;
@@ -32,7 +41,7 @@ async function main() {
 	let skippedUnchanged = 0;
 	let updatedEntries = 0;
 	let invalidJsonKeys = 0;
-	const match = `${thumbKvPrefix}:directory-meta:*`;
+	const match = getLegacyMetadataDirectoryPattern();
 
 	console.log(`Scanning ${match}...`);
 
@@ -136,6 +145,27 @@ async function main() {
 	console.log(`  skipped (already has location): ${skippedAlreadyHasLocation}`);
 	console.log(`  skipped (no city match): ${skippedNoCityMatch}`);
 	console.log(`  skipped (unchanged): ${skippedUnchanged}`);
+}
+
+async function indexV2Locations(force: boolean) {
+	let scanned = 0;
+	let withGps = 0;
+	let updated = 0;
+	for await (const { key, raw, entry } of scanV2MetadataEntries()) {
+		scanned++;
+		const gps = normalizeStoredGps(entry.GPS);
+		if (!gps) continue;
+		withGps++;
+		if (!force && entry.location) continue;
+		const location = geocodeGpsCoordinates(gps);
+		if (!location || JSON.stringify(location) === JSON.stringify(entry.location)) continue;
+		if (!(await replaceV2MetadataIfUnchanged(key, raw, { ...entry, location }))) {
+			throw new Error(`Metadata changed while indexing ${key}; rerun geolocation indexing`);
+		}
+		updated++;
+	}
+	console.log(`V2 geolocation: ${scanned} files scanned, ${withGps} with GPS, ${updated} updated`);
+	console.log("Only v2 metadata was indexed; migrate legacy entries first.");
 }
 
 function parseArgs(args) {

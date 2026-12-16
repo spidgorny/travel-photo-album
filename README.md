@@ -363,6 +363,19 @@ npm run index:geolocation -- --force
 
 This scans stored metadata in Kvrocks and fills in reverse-geocoded city information where possible.
 
+### Migrate Kvrocks metadata to v2
+
+V2 stores each file's metadata separately with a per-directory index. Disk `thumbPath` metadata is unchanged. The application defaults to `KV_METADATA_VERSION=1` until the migration is complete.
+
+1. Stop **all** app servers, media/description workers, indexers, and metadata scripts that could write metadata. Keep Kvrocks running and take a verified consistent backup.
+2. Run `yarn migrate:metadata-v2` for a dry run. Resolve inaccessible collections, conflicting legacy aliases, and unmapped keys before proceeding.
+3. Run `yarn migrate:metadata-v2 --apply --writers-stopped`. This retains v1 keys, does not overwrite existing v2 files, and can be rerun. Use `--section <name>` to migrate one collection, but complete all collections before switching versions.
+4. Set `KV_METADATA_VERSION=2` in the environment of **every** app and worker process, including any `.env.local` overrides. Restart local processes and recreate Docker containers to apply the environment.
+
+Do not run older writers after switching: they write v1 while v2 readers prefer v2. V1 keys are retained for recovery, but switching back to v1 after new v2 writes requires reconciliation or a backup; it is not an automatic rollback. In v2 mode, geolocation indexing scans v2 records, so migrate legacy entries first.
+
+When collections are offline, `yarn migrate:metadata-v2 --registry-only` previews migration using stored file-path registries without reading the originals. Add `--apply --writers-stopped` to migrate the directories it can identify. Unmapped v1 keys remain untouched and v2 reads fall back to them when the relevant directory is accessed. This is a partial migration: v2-only scans and coverage reports can omit unmapped entries. Re-run the full migration when the collection paths are accessible; do not treat the migration as complete while keys remain unmapped.
+
 ### Backfill missing perceptual hashes from stored thumbnails
 
 ```bash

@@ -9,7 +9,16 @@ import invariant from "tiny-invariant";
 import type { ConfigSection } from "../config/config.ts";
 import { formatDayKey, getFileDate, joinSectionPath, parseDayKey } from "../media/files.ts";
 import { getThumbKvClient, thumbKvPrefix } from "../media/thumb-store.ts";
-import { compareAndSetMetaBlobs } from "./meta-cas.ts";
+import {
+	getLegacyMetadataDirectoryKeys,
+	getSectionKeyAliases,
+	getV2MetadataDirectoryKey,
+	getV2MetadataFileKey,
+	listV2MetadataFilePaths,
+	readKvMetadataDirectory,
+	readKvMetadataFile,
+	writeKvMetadataFile,
+} from "./metadata-dao.ts";
 import type {
 	FileGpsCoordinates,
 	FileLocationLabel,
@@ -50,7 +59,7 @@ export function getStoredMetaDirectoryKey(
 		return getMetaFilePath(section, filePath);
 	}
 
-	return getStoredMetaDirectoryKeys(section, filePath)[0];
+	return getV2MetadataDirectoryKey(section, filePath);
 }
 
 export function getStoredMetaDirectoryKeys(
@@ -61,18 +70,7 @@ export function getStoredMetaDirectoryKeys(
 		return [getMetaFilePath(section, filePath)];
 	}
 
-	const directoryPath = path.posix.dirname(filePath.join("/"));
-	return getSectionKeyAliases(section).map((sectionKey) =>
-		buildStoredMetaDirectoryKey(sectionKey, directoryPath),
-	);
-}
-
-function buildStoredMetaDirectoryKey(sectionKey: string, directoryPath: string) {
-	const hash = crypto
-		.createHash("sha1")
-		.update(JSON.stringify({ sectionKey, directoryPath }))
-		.digest("hex");
-	return `${thumbKvPrefix}:directory-meta:${hash}`;
+	return [getV2MetadataFileKey(section, filePath), ...getLegacyMetadataDirectoryKeys(section, filePath)];
 }
 
 function buildSearchRegistryKey(sectionKey: string) {
@@ -99,56 +97,6 @@ function buildFaceRegistryKey(sectionKey: string) {
 	return `${thumbKvPrefix}:face-registry:${hash}`;
 }
 
-function getSectionKeyAliases(section: ConfigSection): string[] {
-	const aliases = new Set<string>();
-	const hostRoot = process.env.MEDIA_ROOT_HOST_PATH?.trim() || "/Volumes/photo";
-	const containerRoot =
-		process.env.MEDIA_ROOT_CONTAINER_PATH?.trim() || "/media/nas/photo";
-
-	for (const candidate of [
-		section.path,
-		section.dockerPath,
-		section.macPath,
-		section.linuxPath,
-		section.winPath,
-		section.pathWindows,
-		section.name,
-	]) {
-		if (typeof candidate !== "string" || candidate.trim().length === 0) {
-			continue;
-		}
-		const normalizedCandidate = candidate.trim();
-		aliases.add(normalizedCandidate);
-		const hostToContainer = remapSectionKey(normalizedCandidate, hostRoot, containerRoot);
-		if (hostToContainer) {
-			aliases.add(hostToContainer);
-		}
-		const containerToHost = remapSectionKey(normalizedCandidate, containerRoot, hostRoot);
-		if (containerToHost) {
-			aliases.add(containerToHost);
-		}
-	}
-
-	if (aliases.size === 0) {
-		aliases.add("section");
-	}
-
-	return [...aliases];
-}
-
-function remapSectionKey(sectionKey: string, fromRoot: string, toRoot: string) {
-	if (!sectionKey || !fromRoot || !toRoot) {
-		return null;
-	}
-	if (sectionKey === fromRoot) {
-		return toRoot;
-	}
-	if (sectionKey.startsWith(`${fromRoot}/`)) {
-		return `${toRoot}${sectionKey.slice(fromRoot.length)}`;
-	}
-	return null;
-}
-
 export async function readStoredMetaDirectory(
 	section: ConfigSection,
 	filePath: string[],
@@ -157,24 +105,7 @@ export async function readStoredMetaDirectory(
 		return readDirectoryMetaFile(getMetaFilePath(section, filePath));
 	}
 
-	const client = await getThumbKvClient();
-	if (!client) {
-		return {};
-	}
-
-	for (const key of getStoredMetaDirectoryKeys(section, filePath)) {
-		const raw = await client.get(key);
-		if (!raw) {
-			continue;
-		}
-		try {
-			return JSON.parse(raw) as DirectoryMetaData;
-		} catch {
-			return {};
-		}
-	}
-
-	return {};
+	return readKvMetadataDirectory(section, filePath);
 }
 
 export async function readStoredMetaForFile(
@@ -182,8 +113,9 @@ export async function readStoredMetaForFile(
 	filePath: string[],
 ): Promise<StoredDirectoryMetaEntry | null> {
 	const fileName = path.basename(filePath.join("/"));
-	const metaData = await readStoredMetaDirectory(section, filePath);
-	const storedMeta = metaData[fileName] ?? null;
+	const storedMeta = section.thumbPath
+		? (await readStoredMetaDirectory(section, filePath))[fileName] ?? null
+		: await readKvMetadataFile(section, filePath);
 	const faceMeta = await readStoredFaceDataForFile(section, filePath);
 	return mergeStoredMetaWithFaceData(storedMeta, faceMeta);
 }
@@ -211,25 +143,11 @@ export async function writeStoredMetaForFile(
 
 	const client = await getThumbKvClient();
 	invariant(client, "thumb KV is required to store metadata for sections without thumbPath");
-	const metaKeys = getStoredMetaDirectoryKeys(section, filePath);
-	let updated = false;
-	for (let attempt = 0; attempt < 100; attempt++) {
-		const previous: (string | null)[] = await client.mGet(metaKeys);
-		const metaData: DirectoryMetaData = {};
-		for (const raw of [...previous].reverse()) {
-			if (raw !== null) Object.assign(metaData, JSON.parse(raw) as DirectoryMetaData);
-		}
-		metaData[baseName] = stripStoredFaceFields(metaEntry);
-		if (await compareAndSetMetaBlobs(client, metaKeys, previous, JSON.stringify(metaData))) {
-			updated = true;
-			break;
-		}
-	}
-	if (!updated) throw new Error("Metadata update conflicted repeatedly; retry the job");
+	const metaFile = await writeKvMetadataFile(section, filePath, stripStoredFaceFields(metaEntry));
 	for (const registryKey of getSearchRegistryKeys(section)) {
 		await client.sAdd(registryKey, filePath.join("/"));
 	}
-	return { metaFile: metaKeys[0], baseName };
+	return { metaFile, baseName };
 }
 
 export async function readStoredFaceDataForFile(
@@ -437,6 +355,9 @@ export async function listStoredMetaFilePaths(section: ConfigSection): Promise<s
 	}
 
 	const entries = new Set<string>();
+	for (const member of await listV2MetadataFilePaths(section)) {
+		entries.add(member);
+	}
 	for (const registryKey of getSearchRegistryKeys(section)) {
 		const members = await client.sMembers(registryKey);
 		for (const member of members) {

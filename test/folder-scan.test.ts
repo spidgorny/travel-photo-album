@@ -51,6 +51,7 @@ test("scans only a safe subtree, deduplicates active scans, and tracks processes
 		process.env.BULLMQ_REDIS_URL = url;
 		process.env.DESCRIPTION_QUEUE_URL = url;
 		process.env.THUMB_KV_URL = url;
+		process.env.KV_METADATA_VERSION = "2";
 		process.env.THUMB_QUEUE_PREFIX = `scan-test-${process.pid}`;
 		process.env.DESCRIPTION_QUEUE_PREFIX = process.env.THUMB_QUEUE_PREFIX;
 		await mkdir(path.join(root, "01"));
@@ -84,9 +85,12 @@ test("scans only a safe subtree, deduplicates active scans, and tracks processes
 			await import("../lib/media/scan-queue.ts");
 		const { closeThumbKvClient, hasStoredSectionThumb, storeThumb } =
 			await import("../lib/media/thumb-store.ts");
-		const { getStoredMetaDirectoryKeys, readStoredMetaDirectory, readStoredMetaForFile, writeStoredMetaForFile } =
+		const { readStoredMetaDirectory, readStoredMetaForFile, writeStoredMetaForFile } =
 			await import("../lib/media/file-meta.ts");
 		const { compareAndSetMetaBlobs } = await import("../lib/media/meta-cas.ts");
+		const { getLegacyMetadataDirectoryKeys, getV2MetadataDirectoryKey, getV2MetadataFileKey, migrateLegacyMetadataDirectory } =
+			await import("../lib/media/metadata-dao.ts");
+		const { inspectDirectoryMetaEntries } = await import("../lib/system/storage-info.ts");
 		const { getEnsureSectionThumbVariant } =
 			await import("../lib/media/media-worker.ts");
 		const { storeFolderListing, readStoredFolderListing } =
@@ -320,15 +324,69 @@ test("scans only a safe subtree, deduplicates active scans, and tracks processes
 		for (const [index, filePath] of concurrentPaths.entries()) {
 			assert.equal(concurrentMeta[filePath[1]]?.COMPUTED?.Width, index + 1);
 		}
-		const metaKey = getStoredMetaDirectoryKeys(concurrentSection, concurrentPaths[0])[0];
-		const oldValue = await client.get(metaKey);
-		assert(oldValue);
-		await writeStoredMetaForFile(concurrentSection, ["parallel", "new.jpg"], { COMPUTED: {} });
+		const legacySection = { name: "legacy", path: root };
+		const legacyPath = ["trip", "old.jpg"];
+		const legacyKeys = getLegacyMetadataDirectoryKeys(legacySection, legacyPath);
+		const legacyValue = JSON.stringify({ "old.jpg": { COMPUTED: { Width: 12 }, description: "kept" } });
+		for (const key of legacyKeys) await client.set(key, legacyValue);
+		assert.equal((await readStoredMetaForFile(legacySection, legacyPath))?.description, "kept");
+		assert.equal((await migrateLegacyMetadataDirectory(legacySection, legacyPath, false)).created, 1);
+		assert.equal(await client.get(getV2MetadataFileKey(legacySection, legacyPath)), null);
+		assert.equal((await migrateLegacyMetadataDirectory(legacySection, legacyPath, true)).created, 1);
+		assert.equal(await client.get(legacyKeys[0]), legacyValue);
+		await writeStoredMetaForFile(legacySection, legacyPath, { COMPUTED: {}, description: "new" });
+		assert.equal((await migrateLegacyMetadataDirectory(legacySection, legacyPath, true)).existing, 1);
+		assert.equal((await readStoredMetaForFile(legacySection, legacyPath))?.description, "new");
+		assert.equal((await readStoredMetaDirectory(legacySection, legacyPath))["old.jpg"].description, "new");
 		const { getThumbKvClient } = await import("../lib/media/thumb-store.ts");
 		const kvClient = await getThumbKvClient();
 		assert(kvClient);
-		assert.equal(await compareAndSetMetaBlobs(kvClient, [metaKey], [oldValue], "{}"), false);
-		assert((await readStoredMetaDirectory(concurrentSection, concurrentPaths[0]))["new.jpg"]);
+		assert.equal((await inspectDirectoryMetaEntries(kvClient, [legacySection])).fileMetadataEntries, 1);
+		await client.set(legacyKeys[1], JSON.stringify({ "old.jpg": { COMPUTED: {}, description: "different" } }));
+		await assert.rejects(migrateLegacyMetadataDirectory(legacySection, legacyPath, true), /changed after migration/);
+		assert.equal(await compareAndSetMetaBlobs(kvClient, [legacyKeys[0]], ["stale"], "{}"), false);
+		process.env.KV_METADATA_VERSION = "1";
+		const v1Section = { name: "v1-compat", path: root };
+		const v1Path = ["trip", "v1.jpg"];
+		await writeStoredMetaForFile(v1Section, v1Path, { COMPUTED: {}, description: "v1-compatible" });
+		assert.equal((await readStoredMetaForFile(v1Section, v1Path))?.description, "v1-compatible");
+		assert.equal(await client.get(getV2MetadataFileKey(v1Section, v1Path)), null);
+		process.env.KV_METADATA_VERSION = "2";
+		assert.equal((await readStoredMetaForFile(v1Section, v1Path))?.description, "v1-compatible");
+		const migrationRoot = path.join(root, "migration");
+		await mkdir(path.join(migrationRoot, "nested"), { recursive: true });
+		const migrationSection = { name: "migration", path: migrationRoot };
+		const unregisteredPath = ["nested", "unregistered.jpg"];
+		const migrationLegacyKeys = getLegacyMetadataDirectoryKeys(migrationSection, unregisteredPath);
+		const unregistered = JSON.stringify({ "unregistered.jpg": { COMPUTED: {}, description: "unregistered" } });
+		await client.set(migrationLegacyKeys[0], unregistered);
+		const { migrateMetadataSections } = await import("../scripts/migrate-metadata-v2.ts");
+		const preview = await migrateMetadataSections([migrationSection], { apply: false, checkUnmapped: false });
+		assert.equal(preview.created, 1);
+		assert.equal(await client.get(getV2MetadataFileKey(migrationSection, unregisteredPath)), null);
+		const applied = await migrateMetadataSections([migrationSection], { apply: true, checkUnmapped: false });
+		assert.equal(applied.failures, 0);
+		assert.equal(applied.created, 1);
+		assert.equal((await readStoredMetaForFile(migrationSection, unregisteredPath))?.description, "unregistered");
+		assert.equal(await client.get(migrationLegacyKeys[0]), unregistered);
+		const conflictPath = ["other", "photo.jpg"];
+		const conflictKeys = getLegacyMetadataDirectoryKeys(migrationSection, conflictPath);
+		await client.set(conflictKeys[0], JSON.stringify({ "photo.jpg": { COMPUTED: {}, description: "legacy" } }));
+		await writeStoredMetaForFile(migrationSection, conflictPath, { COMPUTED: {}, description: "v2" });
+		await assert.rejects(migrateLegacyMetadataDirectory(migrationSection, conflictPath, true), /conflicts with legacy/);
+		assert.equal((await readStoredMetaForFile(migrationSection, conflictPath))?.description, "v2");
+		const badIndexPath = ["bad-index", "photo.jpg"];
+		const badIndexKey = getV2MetadataDirectoryKey(migrationSection, badIndexPath);
+		await client.set(badIndexKey, "wrong type");
+		await assert.rejects(writeStoredMetaForFile(migrationSection, badIndexPath, { COMPUTED: {} }), /invalid type/);
+		assert.equal(await client.get(getV2MetadataFileKey(migrationSection, badIndexPath)), null);
+		await client.del(badIndexKey);
+		const badFilePath = ["bad-file", "photo.jpg"];
+		const badFileKey = getV2MetadataFileKey(migrationSection, badFilePath);
+		await client.sadd(badFileKey, "preserve");
+		await assert.rejects(readStoredMetaForFile(migrationSection, badFilePath), /WRONGTYPE/);
+		await assert.rejects(writeStoredMetaForFile(migrationSection, badFilePath, { COMPUTED: {} }), /invalid type/);
+		assert.deepEqual(await client.smembers(badFileKey), ["preserve"]);
 		const rescan = await scanCollection({
 			collectionInput: "test",
 			folder: ["02"],

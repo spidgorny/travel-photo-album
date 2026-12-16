@@ -144,7 +144,7 @@ export function InfoSidebar({
 										total={cachedFiles}
 									/>
 									<MetricCard
-										label="Directory meta keys"
+										label="Legacy directory keys"
 										value={storageData.storage.kv.directoryMetaKeys}
 										total={cachedFiles}
 									/>
@@ -224,7 +224,7 @@ export function InfoSidebar({
 										/>
 									</div>
 									<div className="rounded-2xl border border-white/10 bg-slate-900/50 p-4 text-sm text-slate-300">
-										Directory metadata is scanned from <code className="rounded bg-white/10 px-1.5 py-0.5 text-xs text-slate-200">{storageData.storage.kv.prefix}:directory-meta:*</code>, so these counts reflect stored per-file metadata in KVrocks rather than old disk caches.
+										Counts reflect metadata in KVrocks, not disk caches. In v2, coverage uses registered folders; unmapped legacy metadata may be omitted.
 									</div>
 								</div>
 							</section>

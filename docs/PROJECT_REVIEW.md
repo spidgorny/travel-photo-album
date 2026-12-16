@@ -26,15 +26,15 @@ GET /api/photo/volumes-photo-new/..%2F..%2F..%2F..%2F..%2F..%2Fetc%2Fpasswd
 → 200, 9350 bytes, contents of /etc/passwd
 ```
 
-`joinSectionPath()` (`lib/media/files.ts:16`) does `path.posix.join()` with no containment check, and Next decodes `%2F` inside catch-all segments. The same primitive reaches `/api/thumb` (sharp/ffmpeg on host files, writes outside `thumbPath`), `/api/meta` (reads, and its **PATCH writes** `meta.json` anywhere), `/api/files` and `/api/folder-info` (directory listing). With the app confined to a trusted local user, missing authentication is an accepted deployment choice; traversal remains a correctness and defense-in-depth issue because it can access files outside the configured media roots.
+`joinSectionPath()` now rejects hidden, traversal, absolute and separator-containing path segments and checks lexical containment. Next decodes `%2F` inside catch-all segments, so decoded separators are rejected by the joiner. Symbolic links can still point outside a configured root; lexical checks alone do not provide filesystem containment. Some cache-backed paths can bypass the joiner, so route-level validation and tests are still needed. With the app confined to a trusted local user, missing authentication is an accepted deployment choice.
 
-Fix pattern: resolve, then reject unless `path.relative(root, resolved)` is non-empty, does not start with `..`, and is not absolute; reject dot-segments and hidden segments; allowlist media extensions. Reassess the trust boundary before any LAN, public, or multi-user exposure.
+For full containment, validate route inputs before cache access and address symlink escapes, including write paths. Root-only paths must remain valid for collection scans. Reassess the trust boundary before any LAN, public, or multi-user exposure.
 
 Other findings, interpreted for the local-only deployment:
 
 1. **No authentication is intentional** for the private local deployment. The metadata `PATCH` endpoint (`app/api/meta/[...path]/route.ts:130`) is consequently available to the local user; CSRF/origin protection is not a deployment requirement. Add access controls if the app becomes reachable by untrusted clients.
 2. **Expensive endpoints and unvalidated variants** (`/api/thumb`, `/api/meta`, `variant=w999999`) can consume local resources or grow KV state. This is not a remote DoS concern while access remains trusted and local, but input validation and bounded work remain useful reliability safeguards.
-3. **Diagnostic responses expose local paths and service URLs.** `jsonError()` returns stack traces (`lib/api/api-route.ts:64`); several API responses include configured paths or connection URLs, and `app/queues/page.tsx` serializes section paths to a client component. Treat these as local diagnostics, not a blocker under the current trust model. Review the hardcoded Lambda token in `lib/config/config.ts:28-37` separately if it is a live credential.
+3. **Diagnostic responses expose local paths and service URLs.** `jsonError()` returns stack traces (`lib/api/api-route.ts:64`); several API responses include configured paths or connection URLs, and `app/queues/page.tsx` serializes section paths to a client component. Treat these as local diagnostics, not a blocker under the current trust model. Unused Lambda endpoints and their hardcoded token were removed; the token remains in Git history.
 4. **Cache headers are not designed for a CDN.** Day listings use `public` caching with `Expires: +30 days`, and `/api/files` has an unquoted ETag. Since this app will not be hosted behind a CDN, CDN exposure of private media is not a deployment risk; stale browser/proxy cache behavior may still affect local edits.
 5. **`.env` is included by the Docker build context.** `.dockerignore` does not exclude `.env`/`.env.local`, and `docker/description-worker/Dockerfile` does `COPY . .`. This is acceptable for the stated local-only Docker workflow; keep it in mind if images are ever published or shared outside the trusted machine.
 
@@ -49,7 +49,7 @@ Other findings, interpreted for the local-only deployment:
 ## High: data integrity and scale
 
 - **Folder listings:** no TTL is needed for the mostly read-only archive; explicit scans refresh them. New keys encode the section name and folder as a tuple, duplicate section names are rejected, and legacy keys are read only when unambiguous. Scans store both ctime and mtime; existing cached entries need a rescan to acquire missing timestamps.
-- **Directory-blob metadata remains a scale and concurrency risk.** Kvrocks writers now compare and atomically replace all observed aliases, retrying on concurrent changes; geolocation indexing detects conflicting writes to the key it updates. This protects different-file updates between those atomic directory writers, but same-file stale updates, divergent aliases (including during geolocation indexing), older writers and disk-backed cross-process writes can still overwrite changes. Whole-directory rewrites remain O(n²); a coordinated per-file migration is still needed.
+- **Metadata concurrency:** Kvrocks metadata has been migrated to the v2 per-file DAO; v1 keys remain as a backup. Same-file stale updates and disk-backed cross-process writes can still overwrite changes; disk `thumbPath` metadata remains directory-based.
 - **Occasional source deletions need conservative reconciliation.** Stale thumbnail and metadata entries can remain in Kvrocks after a file is removed. Add a per-section cleanup only after a complete successful scan confirms the source is absent; first verify the configured NAS root is mounted, exists, and is readable. If a root is unavailable, enumeration fails, or the result is suspiciously empty, skip deletion for that section. Never interpret a failed scan as an empty library or flush/expire the whole Kvrocks database. Typesense reindexing already prunes documents per section.
 - **Search:** missing configuration or collections now produce an actionable message, and grouped results are paginated across sections. The day-filter path retains its local metadata fallback.
 - **Ollama:** caption requests time out after ten minutes, and generation failures propagate to BullMQ for retries.
@@ -66,16 +66,17 @@ Other findings, interpreted for the local-only deployment:
 
 ### Sprint 1 — stop the bleeding (days, not weeks)
 
-- [ ] Path containment guard in `joinSectionPath` + reject dot/hidden segments; route tests for `..`, `%2F`, absolute paths. This is defense in depth for the local deployment and a prerequisite to broader exposure.
-- [ ] No authentication work is needed for the private, local-only deployment. Revisit access control and PATCH origin protections only if the trust boundary changes.
-- [ ] Consider reducing stack/path/connection details in API responses and moving any live Lambda credential to env; these are not current local-deployment blockers.
-- [x] Restore `app/page.tsx` to mount `PhotoAlbumShell` with the `section` and `folder` query parameters.
+- [ ] Path containment: the `joinSectionPath` lexical guard rejects dot/hidden and separator-containing segments; symlink containment and route-level validation/tests for `..`, `%2F`, and absolute paths remain. This is defense in depth for the local deployment and a prerequisite to broader exposure.
+- [x] No authentication work is needed for the private, local-only deployment. Revisit access control and PATCH origin protections only if the trust boundary changes.
+- [ ] Consider reducing stack/path/connection details in API responses; these are not current local-deployment blockers.
+- [x] Remove the unused Lambda endpoints and hardcoded token.
+- [x] Restore `app/page.tsx` to mount `PhotoAlbumShell`; album routes select the section and folder.
 - [x] Fix the runtime: install `tsx` as a production dependency, copy `config.json` into the Next image, and add the `/api/health` route used by the Docker healthcheck.
 
 ### Sprint 2 — truth in the index (1–2 weeks)
 
 - [x] Folder cache: keep long-lived entries, disambiguate section/folder keys and store both timestamps. Use explicit refresh rather than TTL-based invalidation.
-- [ ] Replace directory-blob metadata with per-file keys (`meta:v1:<section>:<path>`) plus a directory index; migrate with a script in the style of `migrate-thumb-keys.ts`.
+- [x] Migrate Kvrocks metadata to the v2 per-file DAO with `yarn migrate:metadata-v2`, then configure writers to use v2. Disk `thumbPath` metadata remains directory-based.
 - [ ] Safe orphan cleanup: reconcile per section after a complete successful scan of an accessible NAS root, deleting only entries confirmed absent. Abort cleanup on mount/access/enumeration errors or suspiciously empty results; never expire or flush the whole Kvrocks database.
 - [ ] Ollama: requests time out and failures reach queue retries; consider a description length cap and verify Typesense reindexing after PATCH separately.
 - [ ] Search: missing configuration and indexes are reported and results are paginated; a "rebuild index" action on the queues dashboard remains optional.

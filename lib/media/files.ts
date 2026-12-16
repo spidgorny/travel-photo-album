@@ -17,7 +17,32 @@ export function joinSectionPath(
 	sectionPath: string,
 	filePath: string[] = [],
 ): string {
-	let imagePath = path.posix.join(sectionPath, ...(filePath ?? []));
+	if (
+		typeof sectionPath !== "string" ||
+		!sectionPath ||
+		!Array.isArray(filePath) ||
+		filePath.some(
+			(segment) =>
+				typeof segment !== "string" ||
+				!segment ||
+				isHiddenPathSegment(segment) ||
+				segment.includes("/") ||
+				segment.includes("\\") ||
+				segment.includes("\0"),
+		)
+	) {
+		throw new Error("Invalid section path or media path segment");
+	}
+
+	let imagePath = path.posix.join(sectionPath, ...filePath);
+	const relative = path.posix.relative(
+		path.posix.resolve(sectionPath),
+		path.posix.resolve(imagePath),
+	);
+	if (relative === ".." || relative.startsWith("../") || path.posix.isAbsolute(relative)) {
+		throw new Error("Media path is outside the section");
+	}
+
 	if (process.platform === "win32") {
 		imagePath = imagePath.replace(
 			"/media/nas/photo/",
