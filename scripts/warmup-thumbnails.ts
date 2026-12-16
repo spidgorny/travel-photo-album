@@ -6,6 +6,8 @@ import process from "process";
 import invariant from "tiny-invariant";
 import config from "../lib/config/config.ts";
 import { closeRedisClient } from "../lib/system/cache.ts";
+import { closeScanQueue } from "../lib/media/scan-queue.ts";
+import { closeProcessRegistry, createProcessReporter } from "../lib/system/process-registry.ts";
 import {
 	closeDescriptionQueue,
 	DescriptionQueue,
@@ -48,8 +50,10 @@ const BATCH_SIZE = 250;
 // Output helpers — use inline (overwrite) for file-level noise, newlines for folders/errors.
 const isTTY = process.stdout.isTTY;
 let lastLineWasInline = false;
+let reporter: Awaited<ReturnType<typeof createProcessReporter>> | null = null;
 
 function printLine(message: string) {
+	reporter?.note(message);
 	if (lastLineWasInline) {
 		process.stdout.write("\n");
 		lastLineWasInline = false;
@@ -58,6 +62,7 @@ function printLine(message: string) {
 }
 
 function printError(message: string) {
+	reporter?.note(message.replace(/\u001b\[[0-9;]*m/g, ""));
 	if (lastLineWasInline) {
 		process.stderr.write("\n");
 		lastLineWasInline = false;
@@ -101,6 +106,7 @@ async function main() {
 		await validateDescriptionQueueConnection();
 	}
 	console.log("BullMQ connection OK.");
+	reporter = await createProcessReporter("warmup", section.name);
 	console.log("Scanning folders recursively...");
 	const scanStats = { directories: 0, files: 0 };
 	let enqueued = 0;
@@ -343,13 +349,19 @@ function formatDuration(durationMs) {
 }
 
 main()
+	.then(async () => {
+		await reporter?.finish(process.exitCode ? "failed" : "completed", process.exitCode ? "Warmup failed." : "Warmup discovery and enqueue complete; downstream jobs may still be running.");
+	})
 	.catch((error) => {
 		console.error(error instanceof Error ? error.message : String(error));
 		process.exitCode = 1;
+		return reporter?.finish("failed", error instanceof Error ? error.message : String(error)).catch((reportError) => console.error("process tracking failed", reportError));
 	})
 	.finally(async () => {
 		await closeThumbQueue();
 		await closeDescriptionQueue();
 		await closeThumbKvClient();
 		await closeRedisClient();
+		await closeScanQueue();
+		await closeProcessRegistry();
 	});

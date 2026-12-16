@@ -295,6 +295,19 @@ export async function getStoredThumb(sectionName, filePath, variant) {
 	}
 }
 
+async function hasStoredThumb(sectionName, filePath, variant) {
+	const client = await getThumbKvClient();
+	if (!client) return false;
+	try {
+		const { blobKey } = buildThumbKeys(sectionName, filePath, variant);
+		return (await client.exists(blobKey)) > 0;
+	} catch (error) {
+		thumbKvDisabled = true;
+		warnThumbKv("failed checking thumbnail blob", error);
+		return false;
+	}
+}
+
 export async function storeThumb(sectionName, filePath, thumb, variant) {
 	const client = await getThumbKvClient();
 	if (!client) {
@@ -617,7 +630,7 @@ export async function readStoredSectionThumb(
 export async function hasStoredSectionThumb(section, filePath, variant) {
 	if (isVideoPath(filePath)) {
 		const { requestedVariant } = parseRequestedVideoVariant(variant);
-		const existing = await getStoredThumb(section.name, filePath, requestedVariant);
+		const existing = await hasStoredThumb(section.name, filePath, requestedVariant);
 		if (existing) {
 			return true;
 		}
@@ -628,7 +641,7 @@ export async function hasStoredSectionThumb(section, filePath, variant) {
 	}
 
 	if (!section.thumbPath) {
-		const existing = await getStoredThumb(section.name, filePath, variant);
+		const existing = await hasStoredThumb(section.name, filePath, variant);
 		return Boolean(existing);
 	}
 

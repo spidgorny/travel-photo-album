@@ -9,6 +9,18 @@ stack?: string[];
 [key: string]: unknown;
 }
 
+export function isSafePathSegments(segments: string[]): boolean {
+return segments.every((segment) =>
+	typeof segment === "string" &&
+	segment.length > 0 &&
+	segment !== "." &&
+	segment !== ".." &&
+	!segment.includes("/") &&
+	!segment.includes("\\") &&
+	!segment.includes("\0"),
+);
+}
+
 export function getCatchAllSegments(value: CatchAllQueryValue): string[] {
 if (Array.isArray(value)) {
 return value;

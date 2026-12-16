@@ -1,9 +1,10 @@
 // @ts-nocheck
 import crypto from "crypto";
 import fs from "fs";
+import FfmpegCommand from "fluent-ffmpeg";
 import { Queue } from "bullmq";
 import invariant from "tiny-invariant";
-import config, { resolveSection as normalizeConfigSection } from "../config/config.ts";
+import { getConfig, resolveSection as normalizeConfigSection } from "../config/config.ts";
 import { DescriptionQueue } from "../media/description-queue.ts";
 import {
 	descriptionJobActions,
@@ -136,6 +137,7 @@ return [];
 }
 
 export function resolveSection(sectionId, section) {
+const config = getConfig();
 const configSection = Number.isInteger(sectionId)
 ? config.sections?.[sectionId] ?? null
 : null;
@@ -376,6 +378,8 @@ async function warmSectionThumb(payload) {
 	mediaKind === "image" && !isVideoPath(filePath)
 		? createImageSourceBufferLoader(section, filePath)
 		: null;
+	let cachedThumbExists = false;
+	let cachedMeta = null;
 	if (!(payload?.force ?? false)) {
 	const [hasThumb, storedMeta] = await runPipelineStep(
 		steps,
@@ -386,12 +390,15 @@ async function warmSectionThumb(payload) {
 				readStoredMetaForFile(section, filePath),
 			]),
 	);
+	cachedThumbExists = hasThumb;
+	const hasMeta = Boolean(storedMeta?.COMPUTED?.Width && storedMeta?.COMPUTED?.Height);
+	cachedMeta = hasMeta ? storedMeta : null;
 	const hasDescription = Boolean(normalizeStoredDescription(storedMeta?.description));
 	const hasPhash = Boolean(normalizeStoredPhash(storedMeta?.phash));
 	const needsDescription =
 		mediaKind === "image" && isDescriptionQueueConfigured() && !hasDescription;
 	const needsPhash = mediaKind === "image" && !hasPhash;
-	if (hasThumb && storedMeta && needsPhash) {
+	if (hasThumb && hasMeta && needsPhash) {
 		const thumbForPhash = await readStoredSectionThumb(section, filePath, variant);
 		const metaData = await runPipelineStep(steps, "refresh metadata from existing thumb", async () =>
 			buildImageMetaData(section, filePath, {
@@ -423,7 +430,7 @@ async function warmSectionThumb(payload) {
 		);
 		addPipelineStep(steps, "store refreshed metadata", "skipped", "no precheck refresh needed");
 	}
-	if (hasThumb && storedMeta && needsDescription) {
+	if (hasThumb && hasMeta && needsDescription) {
 		await runPipelineStep(steps, "queue description job", () =>
 			enqueueImageDescription(sectionId, section, filePath, variant, false),
 		);
@@ -435,7 +442,7 @@ async function warmSectionThumb(payload) {
 			reason: needsPhash ? "missing-phash-and-description" : "missing-description",
 		}, steps);
 	}
-	if (hasThumb && storedMeta && !needsDescription) {
+	if (hasThumb && hasMeta && !needsDescription) {
 		addPipelineStep(
 			steps,
 			"queue description job",
@@ -451,7 +458,10 @@ async function warmSectionThumb(payload) {
 		}, steps);
 	}
 	}
-	const thumb =
+	const existingThumb = cachedThumbExists
+		? await readStoredSectionThumb(section, filePath, variant)
+		: null;
+	const thumb = existingThumb ?? (
 		mediaKind === "image" && !isVideoPath(filePath)
 			? await (async () => {
 				const sourceBuffer = await runPipelineStep(steps, "read source image", () =>
@@ -468,7 +478,8 @@ async function warmSectionThumb(payload) {
 				ensureSectionThumb(section, filePath, variant, undefined, {
 					sourceBuffer: getImageSourceBuffer ? await getImageSourceBuffer() : undefined,
 				}),
-			);
+			)
+	);
 	if (mediaKind === "image" && !isVideoPath(filePath)) {
 		const thumbPhashSource =
 			thumb.kind === "buffer" ? thumb.buffer : thumb.generatedBuffer;
@@ -500,9 +511,20 @@ async function warmSectionThumb(payload) {
 			addPipelineStep(steps, "queue description job", "skipped", "description queue disabled");
 		}
 	} else {
-		addPipelineStep(steps, "build image metadata", "skipped", "not an image");
-		addPipelineStep(steps, "store metadata", "skipped", "not an image");
-		addPipelineStep(steps, "update search index", "skipped", "not an image");
+		if (!cachedMeta) {
+			const data = await runPipelineStep(steps, "probe video metadata", () =>
+				new Promise((resolve, reject) =>
+					FfmpegCommand.ffprobe(joinSectionPath(section.path, filePath), (error, result) =>
+						error ? reject(error) : resolve(result),
+					),
+				),
+			);
+			await runPipelineStep(steps, "store video metadata", () =>
+				storeVideoMetadata({ sectionId, section, filePath, data }),
+			);
+		} else {
+			addPipelineStep(steps, "probe video metadata", "skipped", "metadata already present");
+		}
 		addPipelineStep(steps, "queue description job", "skipped", "not an image");
 	}
 	return withPipeline({

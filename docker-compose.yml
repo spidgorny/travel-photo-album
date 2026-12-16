@@ -267,15 +267,20 @@ services:
       dockerfile: docker/worker/Dockerfile
     env_file:
       - .env
-    command: ["sh", "/app/docker/search-indexer/entrypoint.sh"]
+    command: ["node", "--import", "tsx", "scripts/search-indexer-supervisor.ts"]
     depends_on:
       typesense:
         condition: service_healthy
       kvrocks:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       REDIS_URL: ${SEARCH_INDEXER_REDIS_URL:-redis://kvrocks:6666}
       THUMB_KV_URL: ${SEARCH_INDEXER_THUMB_KV_URL:-redis://kvrocks:6666}
+      BULLMQ_REDIS_URL: ${SEARCH_INDEXER_BULLMQ_REDIS_URL:-redis://redis:6379}
+      THUMB_QUEUE_URL: ${SEARCH_INDEXER_BULLMQ_REDIS_URL:-redis://redis:6379}
+      THUMB_QUEUE_PREFIX: ${THUMB_QUEUE_PREFIX:-travel-photo-album}
       SEARCH_INDEX_INTERVAL_SECONDS: ${SEARCH_INDEX_INTERVAL_SECONDS:-3600}
       REDIS_FOLDER_CACHE_TTL_SECONDS: ${REDIS_FOLDER_CACHE_TTL_SECONDS:-0}
       TYPESENSE_PROTOCOL: ${SEARCH_INDEXER_TYPESENSE_PROTOCOL:-${TYPESENSE_PROTOCOL:-http}}

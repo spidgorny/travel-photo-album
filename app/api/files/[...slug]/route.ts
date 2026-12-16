@@ -1,7 +1,7 @@
 import { DateTime } from "luxon";
 import { NextResponse } from "next/server";
 import invariant from "tiny-invariant";
-import config, { type ConfigSection } from "../../../../lib/config/config";
+import { getConfig, type ConfigSection } from "../../../../lib/config/config";
 import {
 	getSectionById,
 	getSectionIndex,
@@ -28,9 +28,10 @@ export async function GET(request: Request, { params }: RouteContext) {
 		const { slug = [] } = await params;
 		const [sectionInput, ...filePath] = slug;
 		const url = new URL(request.url);
-		const section = getSectionById(config.sections, sectionInput ?? url.searchParams.get("section") ?? undefined);
+		const sections = getConfig().sections;
+		const section = getSectionById(sections, sectionInput ?? url.searchParams.get("section") ?? undefined);
 		invariant(section, "section");
-		const sectionId = getSectionIndex(config.sections, section);
+		const sectionId = getSectionIndex(sections, section);
 		const files = (await getFilteredFiles(section, filePath)) as FilteredFileEntry[];
 
 		return NextResponse.json<FilesSuccessResponse>(

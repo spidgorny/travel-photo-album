@@ -2,7 +2,7 @@ import sizeOf from "image-size";
 import FfmpegCommand, { type FfprobeData } from "fluent-ffmpeg";
 import { NextResponse } from "next/server";
 import invariant from "tiny-invariant";
-import config, { type ConfigSection } from "../../../../lib/config/config";
+import { getConfig, type ConfigSection } from "../../../../lib/config/config";
 import {
 	getSectionById,
 	getSectionIndex,
@@ -81,14 +81,15 @@ export async function GET(_request: Request, { params }: RouteContext) {
 	const [sectionInput, ...filePath] = pathSegments;
 
 	try {
-		const section = getSectionById(config.sections, sectionInput);
+		const sections = getConfig().sections;
+		const section = getSectionById(sections, sectionInput);
 		invariant(section, "section");
 		const metaSearchKeys = getStoredMetaDirectoryKeys(section, filePath);
 		const storedMeta = await readStoredMetaForFile(section, filePath);
 
 		let metaData: MetaData | null = getMetaByJson(storedMeta);
 		if (!metaData) {
-			metaData = await getMetaByFile(section, filePath);
+			metaData = await getMetaByFile(section, getSectionIndex(sections, section), filePath);
 		}
 
 		return NextResponse.json(
@@ -131,7 +132,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
 	try {
 		const { path: pathSegments = [] } = await params;
 		const [sectionInput, ...filePath] = pathSegments;
-		const section = getSectionById(config.sections, sectionInput);
+		const section = getSectionById(getConfig().sections, sectionInput);
 		invariant(section, "section");
 
 		const body = (await request.json()) as { description?: unknown };
@@ -157,18 +158,17 @@ export async function PATCH(request: Request, { params }: RouteContext) {
 
 async function getMetaByFile(
 	section: ConfigSection,
+	sectionId: number,
 	filePath: string[],
 ): Promise<FileMetaData | VideoMetaData> {
 	const mediaKind = getMediaKind(filePath);
 	if (mediaKind === "video") {
-		return getVideoMeta(section, filePath);
+		return getVideoMeta(section, sectionId, filePath);
 	}
 	if (mediaKind !== "image") {
 		return buildBasicFileMetaData(section, filePath) as FileMetaData;
 	}
 	const metaData = await buildImageMetaData(section, filePath);
-	const sectionId = getSectionIndex(config.sections, section);
-
 	const queue = new ThumbQueue();
 	await queue.enqueue({
 		action: thumbJobActions.getMetaForFile,
@@ -196,6 +196,7 @@ function getMetaByJson(fileMeta: StoredDirectoryMetaEntry | null): JsonMetaData 
 
 async function getVideoMeta(
 	section: ConfigSection,
+	sectionId: number,
 	filePath: string[],
 ): Promise<VideoMetaData> {
 	return new Promise((resolve, reject) => {
@@ -207,7 +208,6 @@ async function getVideoMeta(
 				return;
 			}
 
-			const sectionId = getSectionIndex(config.sections, section);
 			const queue = new ThumbQueue();
 			await queue.enqueue({
 				action: thumbJobActions.storeMetaForVideo,

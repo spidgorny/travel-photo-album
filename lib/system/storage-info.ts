@@ -1,7 +1,8 @@
-import config from "../config/config";
+import { getConfig } from "../config/config";
 import { getThumbKvClient, thumbKvPrefix, thumbKvUrl } from "../media/thumb-store";
 
 export async function getThumbStorageInfo() {
+	const config = getConfig();
 	const sections = Array.isArray(config?.sections) ? config.sections : [];
 
 	return {

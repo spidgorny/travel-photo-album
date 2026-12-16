@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import config from "../../lib/config/config";
+import { getConfig } from "../../lib/config/config";
 import { getQueueInfo } from "../../lib/system/queue-info";
 import type { QueueProgressResponse, UISection } from "../_components/ui-types";
 import { QueueDashboard } from "./queue-dashboard";
@@ -13,6 +13,7 @@ export const metadata: Metadata = {
 };
 
 export default async function QueueDetailsPage() {
+	const config = getConfig();
 	const sections = (Array.isArray(config?.sections) ? config.sections : []).map(
 		(section, index) => ({
 			...section,

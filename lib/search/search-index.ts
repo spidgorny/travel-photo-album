@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import config, { type ConfigSection } from "../config/config.ts";
+import { getConfig, type ConfigSection } from "../config/config.ts";
 import {
 	listStoredMetaFilePaths,
 	readStoredFaceDataForFile,
@@ -194,6 +194,7 @@ function requireTypesenseConfig() {
 }
 
 function getDefaultSections(): SearchSection[] {
+	const config = getConfig();
 	return (Array.isArray(config.sections) ? config.sections : []).map((section, index) => ({
 		...section,
 		id: index,

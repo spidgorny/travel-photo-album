@@ -4,6 +4,8 @@ import process from "process";
 import { Queue, Worker } from "bullmq";
 import { closeRedisClient } from "../lib/system/cache.ts";
 import { writeJobLog } from "../lib/system/job-log.ts";
+import { processScanJob } from "../lib/media/scan-processor.ts";
+import { scanQueueName, scanQueuePrefix } from "../lib/media/scan-queue.ts";
 import {
 	getMediaQueueConnection,
 	getWorkerConcurrency,
@@ -49,6 +51,21 @@ const worker = new Worker(
 		prefix: mediaQueuePrefix,
 	},
 );
+
+const scanWorker = new Worker(
+	scanQueueName,
+	(job) => processScanJob(job),
+	{
+		connection: getMediaQueueConnection(),
+		prefix: scanQueuePrefix,
+		concurrency: 1,
+		lockDuration: getWorkerLockDurationMs(),
+		lockRenewTime: Math.max(Math.floor(getWorkerLockDurationMs() / 3), 15_000),
+	},
+);
+scanWorker.on("error", (error) => console.error(`scan worker error ${error.message}`));
+scanWorker.on("failed", (job, error) => console.error(`scan ${job?.id ?? "unknown"} failed: ${error.message}`));
+scanWorker.on("stalled", (jobId) => console.warn(`scan ${jobId} stalled; BullMQ will retry it`));
 
 async function logQueueDepth() {
 	const counts = await queue.getJobCounts("waiting", "active", "delayed");
@@ -196,6 +213,10 @@ async function shutdown(signal, exitCode = 0) {
 	}
 	shuttingDown = true;
 	console.log(`shutting down worker after ${signal}`);
+	await scanWorker.close().catch((error) => {
+		console.error(`scan worker close failed ${error.message}`);
+		exitCode = 1;
+	});
 	await worker.close().catch((error) => {
 		console.error(`worker close failed ${error.message}`);
 		exitCode = 1;
@@ -223,5 +244,5 @@ process.on("unhandledRejection", (error) => {
 	void shutdown("unhandledRejection", 1);
 });
 
-await worker.waitUntilReady();
+await Promise.all([worker.waitUntilReady(), scanWorker.waitUntilReady()]);
 await new Promise(() => {});

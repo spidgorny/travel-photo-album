@@ -1,7 +1,7 @@
 import { DateTime } from "luxon";
 import { NextResponse } from "next/server";
 import invariant from "tiny-invariant";
-import config from "../../../../lib/config/config";
+import { getConfig } from "../../../../lib/config/config";
 import { getSectionById, getSectionIndex } from "../../../../lib/api/api-route";
 import { isValidDate } from "../../../../lib/utils/date";
 import {
@@ -30,9 +30,10 @@ export async function GET(request: Request, { params }: RouteContext) {
 		const [sectionInput, ...filePathWithDate] = slug;
 		const url = new URL(request.url);
 		const dateInput = filePathWithDate.pop();
-		const section = getSectionById(config.sections, sectionInput);
+		const sections = getConfig().sections;
+		const section = getSectionById(sections, sectionInput);
 		invariant(section, "section");
-		const sectionId = getSectionIndex(config.sections, section);
+		const sectionId = getSectionIndex(sections, section);
 		invariant(dateInput, "date missing");
 
 		const searchQuery = normalizeSearchQuery(url.searchParams.get("q"));

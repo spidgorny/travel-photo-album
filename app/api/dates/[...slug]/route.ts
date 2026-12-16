@@ -1,7 +1,7 @@
 import { DateTime } from "luxon";
 import { NextResponse } from "next/server";
 import invariant from "tiny-invariant";
-import config from "../../../../lib/config/config";
+import { getConfig, type ConfigSection } from "../../../../lib/config/config";
 import {
 	getSectionById,
 	getSectionIndex,
@@ -67,9 +67,10 @@ export async function GET(request: Request, { params }: RouteContext) {
 		const { slug = [] } = await params;
 		const [sectionInput, ...filePath] = slug;
 		const url = new URL(request.url);
-		const section = getSectionById(config.sections, sectionInput ?? url.searchParams.get("section") ?? undefined);
+		const sections = getConfig().sections;
+		const section = getSectionById(sections, sectionInput ?? url.searchParams.get("section") ?? undefined);
 		invariant(section, "section");
-		const sectionId = getSectionIndex(config.sections, section);
+		const sectionId = getSectionIndex(sections, section);
 		const indexedSection = { ...section, id: sectionId };
 		const searchQuery = normalizeSearchQuery(url.searchParams.get("q"));
 		let files = (await getFilesWithOptionalDates(indexedSection, filePath, { kvOnly: true })) as FileEntryWithOptionalDate[] | null;
@@ -209,7 +210,7 @@ function normalizePageNumber(pageInput: string | null) {
 }
 
 async function getDateLocationSummaries(
-	section: (typeof config.sections)[number],
+	section: ConfigSection,
 	files: DatedFileEntry[],
 ): Promise<Record<string, DailyLocationSummary[]>> {
 	const metaCache = new Map<string, Record<string, StoredDirectoryMetaEntry>>();

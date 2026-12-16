@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import config from "../../../../lib/config/config";
+import { getConfig } from "../../../../lib/config/config";
 import { getSectionById, getSectionIndex, jsonError } from "../../../../lib/api/api-route";
 import { readStoredMetaForFile } from "../../../../lib/media/file-meta";
 import { getFilteredFiles } from "../../../../lib/media/files";
@@ -17,11 +17,12 @@ export async function GET(_request: Request, { params }: { params: Promise<{ slu
 		const resolvedParams = await params;
 		const { slug = [] } = resolvedParams;
 		const [sectionInput, ...filePath] = slug;
-		const section = getSectionById(config.sections, sectionInput);
+		const sections = getConfig().sections;
+		const section = getSectionById(sections, sectionInput);
 		if (!section) {
 			return NextResponse.json({ error: `section ${sectionInput} not found` }, { status: 404 });
 		}
-		const sectionId = getSectionIndex(config.sections, section);
+		const sectionId = getSectionIndex(sections, section);
 
 		const folderPath = Array.isArray(filePath) ? filePath : [];
 		const entries = await getFilteredFiles(section, folderPath) ?? [];

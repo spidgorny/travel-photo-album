@@ -157,6 +157,9 @@ npm install
 ### 2. Configure collections
 
 Edit `config.json` to point at your media roots.
+For a locally running Next.js server, reload the page after editing the file to
+see updated collections. The Docker Next.js image contains the config from its
+build, so rebuild the image after changing it.
 
 Example:
 
@@ -224,17 +227,38 @@ background workers and search indexer, start them with:
 docker compose up -d typesense kvrocks redis media-worker description-worker search-indexer
 ```
 
-The **Processes** footer shows connected media and description workers, their active
-jobs, and bounded per-job logs. These are not Docker container logs; jobs started
-before the workers are restarted with this version may have no logs. The footer does
-not yet show scan commands or the search indexer.
+The **Processes** footer shows scan activity, the search indexer, connected media
+and description workers, and bounded job logs. Open `/queues` for scan history,
+progress and logs. These are Redis-backed process logs, not Docker container logs;
+jobs started before upgrading and restarting the workers may have no logs.
+
+Use **Scan** beside a folder or the collection root to recursively discover and
+enqueue its media. The media worker must be running; `npm run dev` starts only the
+dependency services, not workers. Identical queued or running scans are reused.
+A rescan skips files with stored thumbnails, metadata, perceptual hashes and,
+when description processing is configured, descriptions. Missing results are
+queued without forcing existing results to be regenerated. The description worker
+must also be running for image descriptions.
+A completed scan means discovery and enqueueing finished, not that downstream media
+and description jobs finished. Scans get up to three attempts with backoff.
+Completed and failed scan jobs are retained up to
+100 each, with up to 100 log lines per job. CLI scan and search-process records
+are bounded and expire after seven days; stale heartbeats are reported unavailable.
+Scans never perform orphan deletion, and preserve an existing root listing if the
+root unexpectedly appears empty.
+
+The development server defaults to `redis://127.0.0.1:6399` when neither
+`THUMB_QUEUE_URL` nor `BULLMQ_REDIS_URL` is set. Other local processes must set
+one of these variables; containers use `redis://redis:6379`.
+Both the web server and the media worker must be able to access the configured
+collection path in their respective environments.
 
 What each service does:
 
 - `typesense`: HTTP search engine for indexed descriptions and locations, persisted in the named `typesense_data` volume
 - `kvrocks`: folder cache and thumbnail/blob metadata storage
 - `redis`: BullMQ queue backend, persisted in `./redis`
-- `media-worker`: background thumbnails, metadata, EXIF, and related processing
+- `media-worker`: background thumbnails, metadata, EXIF, and recursive folder scans
 - `description-worker`: automatic image descriptions using Ollama on a separate queue
 - `search-indexer`: runs `npm run index:search` on a loop (hourly by default) and is pre-wired with `TYPESENSE_*` settings on the compose network
 

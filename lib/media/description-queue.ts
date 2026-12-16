@@ -96,7 +96,7 @@ export class DescriptionQueue {
 		}
 		const hash = this.makeHash(data);
 		return queue.add(data.action, data, {
-			jobId: `description:${data.action}:${hash}`,
+			deduplication: { id: `description:${data.action}:${hash}` },
 			...options,
 		});
 	}
@@ -109,13 +109,19 @@ export class DescriptionQueue {
 			dataItems.map((data) => ({
 				name: data.action,
 				data,
-				opts: { jobId: `description:${data.action}:${this.makeHash(data)}` },
+				opts: { deduplication: { id: `description:${data.action}:${this.makeHash(data)}` } },
 			})),
 		);
 	}
 
 	makeHash(data: DescriptionJobData) {
 		const shasum = crypto.createHash("sha1");
-		return shasum.update(JSON.stringify(data)).digest("hex");
+		return shasum.update(JSON.stringify({
+			action: data.action,
+			section: data.section?.name ?? data.sectionId,
+			filePath: data.filePath,
+			variant: data.variant,
+			force: Boolean(data.force),
+		})).digest("hex");
 	}
 }

@@ -24,10 +24,14 @@ export async function storeFolderListing(
 		ctime?: Date | null;
 		mtime?: Date | null;
 	}>,
+	options: { strict?: boolean } = {},
 ): Promise<void> {
 	if (!section.name) return;
 	const client = await getThumbKvClient();
-	if (!client) return;
+	if (!client) {
+		if (options.strict) throw new Error("Folder listing store is unavailable");
+		return;
+	}
 
 	const relPath = folderPath.join("/");
 	const key = buildFolderListingKey(section.name, relPath);
@@ -40,6 +44,7 @@ export async function storeFolderListing(
 	try {
 		await client.set(key, JSON.stringify(stored));
 	} catch (err: unknown) {
+		if (options.strict) throw err;
 		const msg = err instanceof Error ? err.message : String(err);
 		console.warn("folder-store: store failed:", msg);
 	}

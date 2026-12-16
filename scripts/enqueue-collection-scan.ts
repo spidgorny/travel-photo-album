@@ -1,31 +1,48 @@
 // @ts-nocheck
 import "../lib/system/load-env.ts";
-import fs from "fs/promises";
+import { randomUUID } from "node:crypto";
+import path from "path";
 import process from "process";
+import { pathToFileURL } from "url";
 import invariant from "tiny-invariant";
+import { Queue } from "bullmq";
+import type { ConfigSection } from "../lib/config/config.ts";
+import type { ScanProgress } from "../lib/media/scan-queue.ts";
 import { closeRedisClient } from "../lib/system/cache.ts";
-import config from "../lib/config/config.ts";
-import {
-	closeDescriptionQueue,
-	validateDescriptionQueueConnection,
-} from "../lib/media/description-queue.ts";
+import { getConfig } from "../lib/config/config.ts";
+import { createDescriptionQueueConnection, DescriptionQueue } from "../lib/media/description-queue.ts";
 import {
 	descriptionJobActions,
+	descriptionQueueName,
+	descriptionQueuePrefix,
 	isDescriptionQueueConfigured,
 } from "../lib/media/description-jobs.ts";
-import { isHiddenPathSegment, joinSectionPath } from "../lib/media/files.ts";
-import { storeFolderListing } from "../lib/media/folder-store.ts";
+import {
+	boundScanEntries,
+	readScanDirectory,
+	validateScanFolder,
+} from "../lib/media/scan-path.ts";
+import { closeScanQueue } from "../lib/media/scan-queue.ts";
+import {
+	closeProcessRegistry,
+	createProcessReporter,
+} from "../lib/system/process-registry.ts";
+import {
+	readStoredFolderListing,
+	storeFolderListing,
+} from "../lib/media/folder-store.ts";
 import { getSectionById, getSectionIndex } from "../lib/api/api-route.ts";
 import {
-hasExifOrientationTransform,
-normalizeStoredDescription,
-readStoredMetaForFile,
+	hasExifOrientationTransform,
+	normalizeStoredDescription,
+	normalizeStoredPhash,
+	readStoredMetaForFile,
 } from "../lib/media/file-meta.ts";
 import {
-buildMediaJobId,
-createMediaQueue,
-getEnsureSectionThumbVariant,
-mediaJobNames,
+	buildMediaJobId,
+	createMediaQueue,
+	getEnsureSectionThumbVariant,
+	mediaJobNames,
 } from "../lib/media/media-worker.ts";
 import { serializeSectionForWorker } from "../lib/media/thumb-jobs.ts";
 import { validateBullMqConnection } from "../lib/media/thumb-queue.ts";
@@ -38,252 +55,369 @@ import {
 
 const batchSize = 250;
 
+export interface ScanCollectionOptions {
+	collectionInput: string;
+	folder?: string[];
+	force?: boolean;
+	forceRotated?: boolean;
+	onProgress?: (
+		progress: ScanProgress,
+		message: string,
+	) => Promise<void> | void;
+	sectionOverride?: ConfigSection;
+	sectionIdOverride?: number;
+}
+
+export async function scanCollection({
+	collectionInput,
+	folder = [],
+	force = false,
+	forceRotated = false,
+	onProgress,
+	sectionOverride,
+	sectionIdOverride,
+}: ScanCollectionOptions) {
+	const startedAt = Date.now();
+	const config = sectionOverride ? null : getConfig();
+	const section =
+		sectionOverride ?? getSectionById(config.sections, collectionInput);
+	invariant(section, `section not found: ${collectionInput}`);
+	const sectionId = sectionOverride
+		? sectionIdOverride
+		: getSectionIndex(config.sections, section);
+	invariant(section.path, "section.path");
+	await validateScanFolder(section, folder);
+	if (!folder.length && !(await readScanDirectory(section, [])).length) {
+		const previous = await readStoredFolderListing(section, []);
+		if (previous?.length)
+			throw new Error(
+				"Collection root is unexpectedly empty; existing folder listing was preserved",
+			);
+	}
+	console.log(`Resolved collection: ${section.name}`);
+	console.log(`Root path: ${section.path}`);
+	const queue = createMediaQueue();
+	let descriptionQueue = null;
+	try {
+		console.log("Validating BullMQ connection...");
+		await validateBullMqConnection(queue, mediaJobNames.warmSectionFile);
+		if (isDescriptionQueueConfigured()) {
+			descriptionQueue = new Queue(descriptionQueueName, {
+				connection: createDescriptionQueueConnection(),
+				prefix: descriptionQueuePrefix,
+				defaultJobOptions: {
+					attempts: 3,
+					backoff: { type: "fixed", delay: 60 * 60 * 1000 },
+					removeOnComplete: 1000,
+					removeOnFail: 1000,
+				},
+			});
+			await validateBullMqConnection(descriptionQueue, descriptionQueueName);
+		}
+		console.log("BullMQ connection OK.");
+		console.log("Scanning folders recursively...");
+
+		const scanStats = { directories: 0, files: 0 };
+		let enqueued = 0;
+		let skipped = 0;
+		const batchEntries = [];
+		const descriptionBatchEntries = [];
+		const variant = getEnsureSectionThumbVariant({});
+		let lastProgressAt = 0;
+		const reportProgress = async (message, forceReport = false) => {
+			if (!forceReport && Date.now() - lastProgressAt < 1000) return;
+			lastProgressAt = Date.now();
+			await onProgress?.({ ...scanStats, enqueued, skipped }, message);
+		};
+
+		await reportProgress(`Scanning ${folder.join("/") || section.name}`, true);
+		await scanCollectionFiles(
+			section,
+			folder,
+			scanStats,
+			async (filePath) => {
+				await reportProgress(`Scanning ${filePath.join("/")}`);
+				if (!isSupportedMediaPath(filePath)) {
+					skipped += 1;
+					return;
+				}
+				const indexState = await getIndexState(
+					sectionId,
+					section,
+					filePath,
+					variant,
+					force,
+					forceRotated,
+				);
+				if (!indexState.shouldEnqueue) {
+					skipped += 1;
+					return;
+				}
+				const payload = {
+					sectionId,
+					section: serializeSectionForWorker(section),
+					filePath,
+					variant,
+					force: indexState.force,
+				};
+				const targetBatch =
+					indexState.reason === "missing-description"
+						? descriptionBatchEntries
+						: batchEntries;
+				const targetName =
+					indexState.reason === "missing-description"
+						? descriptionJobActions.generateImageDescription
+						: mediaJobNames.warmSectionFile;
+				const targetPrefix =
+					indexState.reason === "missing-description" ? "description" : "thumb";
+				const jobData = {
+					...(indexState.reason === "missing-description"
+						? { action: descriptionJobActions.generateImageDescription }
+						: {}),
+					...payload,
+				};
+				const hash = indexState.reason === "missing-description"
+					? new DescriptionQueue().makeHash(jobData)
+					: buildMediaJobId(targetName, payload);
+				targetBatch.push({
+					name: targetName,
+					data: jobData,
+					opts: {
+						jobId: randomUUID(),
+						deduplication: {
+							id: `${targetPrefix}:${targetName}:${hash}`,
+						},
+					},
+				});
+				if (batchEntries.length >= batchSize) {
+					const added = await flushBatch(queue, batchEntries, {
+						enqueued,
+						skipped,
+						scanned: scanStats.files,
+						label: "warmup",
+					});
+					enqueued += added;
+					skipped += batchEntries.length - added;
+					batchEntries.length = 0;
+				}
+				if (descriptionQueue && descriptionBatchEntries.length >= batchSize) {
+					const added = await flushBatch(descriptionQueue, descriptionBatchEntries, {
+						enqueued,
+						skipped,
+						scanned: scanStats.files,
+						label: "description",
+					});
+					enqueued += added;
+					skipped += descriptionBatchEntries.length - added;
+					descriptionBatchEntries.length = 0;
+				}
+			},
+			async (directory) =>
+				reportProgress(`Scanning ${directory.join("/") || section.name}`),
+		);
+
+		const mediaAdded = await flushBatch(queue, batchEntries, {
+			enqueued,
+			skipped,
+			scanned: scanStats.files,
+			label: "warmup",
+		});
+		enqueued += mediaAdded;
+		skipped += batchEntries.length - mediaAdded;
+		batchEntries.length = 0;
+		if (descriptionQueue) {
+			const descriptionAdded = await flushBatch(descriptionQueue, descriptionBatchEntries, {
+				enqueued,
+				skipped,
+				scanned: scanStats.files,
+				label: "description",
+			});
+			enqueued += descriptionAdded;
+			skipped += descriptionBatchEntries.length - descriptionAdded;
+			descriptionBatchEntries.length = 0;
+		}
+
+		console.log(
+			`Scan complete: ${scanStats.directories} director${scanStats.directories === 1 ? "y" : "ies"}, ${scanStats.files} candidate files`,
+		);
+		console.log(
+			`Queued ${enqueued} warmup jobs (${skipped} skipped) in ${formatDuration(Date.now() - startedAt)}`,
+		);
+		await reportProgress(
+			"Discovery and enqueue complete; downstream jobs may still be running.",
+			true,
+		);
+		return { ...scanStats, enqueued, skipped };
+	} finally {
+		await queue.close();
+		await descriptionQueue?.close();
+	}
+}
+
 async function main() {
-const startedAt = Date.now();
-const { collectionInput, force, forceRotated } = parseArgs(process.argv.slice(2));
-if (!collectionInput) {
-console.log("Usage: npm run queue:scan -- <collection-name> [--force] [--force-rotated]");
-return;
+	const { collectionInput, force, forceRotated } = parseArgs(
+		process.argv.slice(2),
+	);
+	if (!collectionInput) {
+		console.log(
+			"Usage: npm run queue:scan -- <collection-name> [--force] [--force-rotated]",
+		);
+		return;
+	}
+	const reporter = await createProcessReporter("queue-scan", collectionInput);
+	try {
+		const result = await scanCollection({
+			collectionInput,
+			force,
+			forceRotated,
+			onProgress: async (stats, message) =>
+				reporter.note(
+					`${message} (${stats.directories} folders, ${stats.files} files, ${stats.enqueued} enqueued, ${stats.skipped} skipped)`,
+				),
+		});
+		await reporter.finish(
+			"completed",
+			`Discovery complete: ${result.files} files, ${result.enqueued} enqueued; downstream jobs may still be running.`,
+		);
+	} catch (error) {
+		await reporter.finish(
+			"failed",
+			error instanceof Error ? error.message : String(error),
+		);
+		throw error;
+	}
 }
-
-const section = getSectionById(config.sections, collectionInput);
-invariant(section, `section not found: ${collectionInput}`);
-const sectionId = getSectionIndex(config.sections, section);
-invariant(section.path, "section.path");
-console.log(`Resolved collection: ${section.name}`);
-console.log(`Root path: ${section.path}`);
-const queue = createMediaQueue();
-let descriptionQueue = null;
-console.log("Validating BullMQ connection...");
-await validateBullMqConnection(queue, mediaJobNames.warmSectionFile);
-if (isDescriptionQueueConfigured()) {
-	descriptionQueue = await validateDescriptionQueueConnection();
-}
-console.log("BullMQ connection OK.");
-console.log("Scanning folders recursively...");
-
-const scanStats = { directories: 0, files: 0 };
-let enqueued = 0;
-let skipped = 0;
-const batchEntries = [];
-const descriptionBatchEntries = [];
-const variant = getEnsureSectionThumbVariant({});
-
-await scanCollectionFiles(section, [], scanStats, async (filePath) => {
-if (!isSupportedMediaPath(filePath)) {
-skipped += 1;
-return;
-}
-const indexState = await getIndexState(sectionId, section, filePath, variant, force, forceRotated);
-if (!indexState.shouldEnqueue) {
-skipped += 1;
-return;
-}
-const payload = {
-sectionId,
-section: serializeSectionForWorker(section),
-filePath,
-variant,
-force: indexState.force,
-};
-const targetBatch =
-indexState.reason === "missing-description" ? descriptionBatchEntries : batchEntries;
-const targetName =
-indexState.reason === "missing-description"
-	? descriptionJobActions.generateImageDescription
-	: mediaJobNames.warmSectionFile;
-const targetPrefix = indexState.reason === "missing-description" ? "description" : "thumb";
-targetBatch.push({
-name: targetName,
-data: {
-	...(indexState.reason === "missing-description"
-		? { action: descriptionJobActions.generateImageDescription }
-		: {}),
-	...payload,
-},
-opts: {
-	jobId: `${targetPrefix}:${targetName}:${buildMediaJobId(targetName, payload)}`,
-},
-});
-if (batchEntries.length >= batchSize) {
-await flushBatch(queue, batchEntries, {
-	enqueued,
-	skipped,
-	scanned: scanStats.files,
-	label: "warmup",
-});
-enqueued += batchEntries.length;
-batchEntries.length = 0;
-}
-if (descriptionQueue && descriptionBatchEntries.length >= batchSize) {
-await flushBatch(descriptionQueue, descriptionBatchEntries, {
-	enqueued,
-	skipped,
-	scanned: scanStats.files,
-	label: "description",
-});
-enqueued += descriptionBatchEntries.length;
-descriptionBatchEntries.length = 0;
-}
-});
-
-await flushBatch(queue, batchEntries, {
-enqueued,
-skipped,
-scanned: scanStats.files,
-label: "warmup",
-});
-enqueued += batchEntries.length;
-batchEntries.length = 0;
-if (descriptionQueue) {
-await flushBatch(descriptionQueue, descriptionBatchEntries, {
-	enqueued,
-	skipped,
-	scanned: scanStats.files,
-	label: "description",
-});
-enqueued += descriptionBatchEntries.length;
-descriptionBatchEntries.length = 0;
-}
-
-await queue.close();
-await closeDescriptionQueue();
-console.log(
-`Scan complete: ${scanStats.directories} director${scanStats.directories === 1 ? "y" : "ies"}, ${scanStats.files} candidate files`,
-);
-console.log(
-`Queued ${enqueued} warmup jobs (${skipped} skipped) in ${formatDuration(Date.now() - startedAt)}`,
-);
-}
-
 function parseArgs(args) {
-const force = args.includes("--force");
-const forceRotated = args.includes("--force-rotated");
-const collectionInput = args.find(
-(argument) =>
-argument !== "--force" &&
-argument !== "--force-rotated" &&
-argument !== "--help" &&
-argument !== "-h",
-);
-return { collectionInput, force, forceRotated };
+	const force = args.includes("--force");
+	const forceRotated = args.includes("--force-rotated");
+	const collectionInput = args.find(
+		(argument) =>
+			argument !== "--force" &&
+			argument !== "--force-rotated" &&
+			argument !== "--help" &&
+			argument !== "-h",
+	);
+	return { collectionInput, force, forceRotated };
 }
 
-async function getIndexState(sectionId, section, filePath, variant, force, forceRotated) {
-if (force) {
-return { shouldEnqueue: true, reason: "force", force: true };
+async function getIndexState(
+	sectionId,
+	section,
+	filePath,
+	variant,
+	force,
+	forceRotated,
+) {
+	if (force) {
+		return { shouldEnqueue: true, reason: "force", force: true };
+	}
+
+	if (forceRotated && !isVideoPath(filePath)) {
+		const shouldReindexRotated = await hasExifOrientationTransform(
+			section,
+			filePath,
+		);
+		if (shouldReindexRotated) {
+			return { shouldEnqueue: true, reason: "force-rotated", force: true };
+		}
+	}
+
+	const [hasThumb, storedMeta] = await Promise.all([
+		hasStoredSectionThumb(section, filePath, variant),
+		readStoredMetaForFile(section, filePath),
+	]);
+	const hasDescription = Boolean(
+		normalizeStoredDescription(storedMeta?.description),
+	);
+	const hasMeta = Boolean(storedMeta?.COMPUTED?.Width && storedMeta?.COMPUTED?.Height);
+	const needsDescription =
+		!isVideoPath(filePath) && isDescriptionQueueConfigured() && !hasDescription;
+	const needsPhash =
+		!isVideoPath(filePath) && !normalizeStoredPhash(storedMeta?.phash);
+
+	if (hasThumb && hasMeta && !needsDescription && !needsPhash) {
+		return { shouldEnqueue: false, reason: "already-indexed", force: false };
+	}
+
+	if (!hasThumb || !hasMeta || needsPhash) {
+		return {
+			shouldEnqueue: true,
+			reason: "missing-media-data",
+			force: false,
+		};
+	}
+
+	return { shouldEnqueue: true, reason: "missing-description", force: false };
 }
 
-if (forceRotated && !isVideoPath(filePath)) {
-const shouldReindexRotated = await hasExifOrientationTransform(section, filePath);
-if (shouldReindexRotated) {
-return { shouldEnqueue: true, reason: "force-rotated", force: true };
-}
-}
+async function scanCollectionFiles(
+	section,
+	rootSegments,
+	scanStats,
+	onFile,
+	onDirectory,
+) {
+	const entries = await readScanDirectory(section, rootSegments);
+	const boundedEntries = boundScanEntries(entries, section, rootSegments);
+	scanStats.directories += 1;
+	await onDirectory(rootSegments);
 
-const [hasThumb, storedMeta] = await Promise.all([
-hasStoredSectionThumb(section, filePath, variant),
-readStoredMetaForFile(section, filePath),
-]);
-const hasDescription = Boolean(normalizeStoredDescription(storedMeta?.description));
-const needsDescription =
-	!isVideoPath(filePath) && isDescriptionQueueConfigured() && !hasDescription;
+	await storeFolderListing(section, rootSegments, boundedEntries, {
+		strict: Boolean(process.env.THUMB_KV_URL?.trim()),
+	});
 
-if (hasThumb && storedMeta && !needsDescription) {
-return { shouldEnqueue: false, reason: "already-indexed", force: false };
-}
-
-if (!hasThumb && !storedMeta) {
-return { shouldEnqueue: true, reason: "missing-thumb-and-metadata", force: false };
-}
-
-if (needsDescription) {
-return { shouldEnqueue: true, reason: "missing-description", force: false };
-}
-
-return {
-shouldEnqueue: true,
-reason: hasThumb ? "missing-metadata" : "missing-thumbnail",
-force: false,
-};
-}
-
-async function scanCollectionFiles(section, rootSegments, scanStats, onFile) {
-const entries = await readDirectoryEntries(section, rootSegments);
-const boundedEntries = applySectionBounds(entries, section, rootSegments);
-scanStats.directories += 1;
-
-await storeFolderListing(section, rootSegments, boundedEntries);
-
-for (const entry of boundedEntries) {
-const nextPath = [...rootSegments, entry.name];
-if (entry.isDirectory()) {
-await scanCollectionFiles(section, nextPath, scanStats, onFile);
-continue;
-}
-if (entry.isFile()) {
-scanStats.files += 1;
-await onFile(nextPath, scanStats.files);
-}
-}
+	for (const entry of boundedEntries) {
+		const nextPath = [...rootSegments, entry.name];
+		if (entry.isDirectory()) {
+			await scanCollectionFiles(
+				section,
+				nextPath,
+				scanStats,
+				onFile,
+				onDirectory,
+			);
+			continue;
+		}
+		if (entry.isFile()) {
+			scanStats.files += 1;
+			await onFile(nextPath, scanStats.files);
+		}
+	}
 }
 
 async function flushBatch(queue, batchEntries, stats) {
-if (!batchEntries.length) {
-return;
-}
-await queue.addBulk(batchEntries);
-console.log(
-	`enqueued ${stats.enqueued + batchEntries.length} ${stats.label} jobs (${stats.scanned} scanned, ${stats.skipped} skipped)`,
-);
-}
-
-async function readDirectoryEntries(section, pathSegments) {
-const directoryPath = joinSectionPath(section.path, pathSegments);
-const entries = await fs.readdir(directoryPath, { withFileTypes: true });
-return entries
-.filter((entry) => !isHiddenPathSegment(entry.name))
-.sort((firstEntry, secondEntry) =>
-firstEntry.name.localeCompare(secondEntry.name, undefined, {
-numeric: true,
-sensitivity: "base",
-}),
-);
-}
-
-function applySectionBounds(entries, section, pathSegments) {
-if (pathSegments.length > 0) {
-return entries;
-}
-
-let boundedEntries = entries;
-if (section.from) {
-const startIndex = boundedEntries.findIndex((entry) => entry.name === section.from);
-if (startIndex >= 0) {
-boundedEntries = boundedEntries.slice(startIndex);
-}
-}
-if (section.till) {
-const endIndex = boundedEntries.findIndex((entry) => entry.name === section.till);
-if (endIndex >= 0) {
-boundedEntries = boundedEntries.slice(0, endIndex + 1);
-}
-}
-return boundedEntries;
+	if (!batchEntries.length) {
+		return 0;
+	}
+	const jobs = await queue.addBulk(batchEntries);
+	const added = jobs.filter((job, index) => job.id === batchEntries[index].opts.jobId).length;
+	console.log(
+		`enqueued ${stats.enqueued + added} ${stats.label} jobs (${stats.scanned} scanned, ${stats.skipped + batchEntries.length - added} skipped)`,
+	);
+	return added;
 }
 
 function formatDuration(durationMs) {
-const totalSeconds = Math.round(durationMs / 1000);
-const minutes = Math.floor(totalSeconds / 60);
-const seconds = totalSeconds % 60;
-return `${minutes}m ${seconds}s`;
+	const totalSeconds = Math.round(durationMs / 1000);
+	const minutes = Math.floor(totalSeconds / 60);
+	const seconds = totalSeconds % 60;
+	return `${minutes}m ${seconds}s`;
 }
 
-main()
-.catch((error) => {
-console.error(error instanceof Error ? error.message : String(error));
-process.exitCode = 1;
-})
-.finally(async () => {
-await Promise.allSettled([closeThumbKvClient(), closeRedisClient()]);
-});
+if (
+	process.argv[1] &&
+	import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+)
+	main()
+		.catch((error) => {
+			console.error(error instanceof Error ? error.message : String(error));
+			process.exitCode = 1;
+		})
+		.finally(async () => {
+			await Promise.allSettled([
+				closeThumbKvClient(),
+				closeRedisClient(),
+				closeScanQueue(),
+				closeProcessRegistry(),
+			]);
+		});

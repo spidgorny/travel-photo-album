@@ -1,16 +1,13 @@
-import React from 'react';
+import { getConfig } from "../lib/config/config";
+import { PhotoAlbumShell } from "./_components/photo-album-shell";
+import type { UISection } from "./_components/ui-types";
 
-interface HomePageProps {
-	searchParams?: Promise<Record<string, string | string[] | undefined>>;
+export const dynamic = "force-dynamic";
+
+export default function HomePage() {
+	const sections: UISection[] = getConfig().sections.map((section, index) => ({
+		...section,
+		id: index,
+	}));
+	return <PhotoAlbumShell sections={sections} />;
 }
-
-const HomePage: React.FC<HomePageProps> = ({ searchParams }) => {
-	return (
-		<main>
-			<h1>Welcome to the Home Page</h1>
-			{searchParams && <p>Loading...</p>}
-		</main>
-	);
-};
-
-export default HomePage;

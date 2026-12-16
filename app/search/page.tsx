@@ -1,4 +1,4 @@
-import config from "../../lib/config/config";
+import { getConfig } from "../../lib/config/config";
 import { searchPhotoLibrary } from "../../lib/search/search";
 import { AppHeader } from "../_components/app-header";
 import { SearchResultPreviewGrid } from "../_components/search-result-preview-grid";
@@ -14,6 +14,7 @@ interface SearchPageProps {
 
 export default async function SearchPage({ searchParams }: SearchPageProps) {
 	const resolvedSearchParams = (await searchParams) ?? {};
+	const config = getConfig();
 	const sections = (Array.isArray(config?.sections) ? config.sections : []).map(
 		(section, index) => ({
 			...section,

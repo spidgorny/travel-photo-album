@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { fetcher } from "../../lib/api/http";
 import { AppHeader } from "../_components/app-header";
+import { ScanList } from "../_components/scan-list";
 import type {
 	QueueCounts,
 	QueueDurationHistogramBucket,
@@ -108,6 +109,7 @@ export function QueueDashboard({
 					contextLabel="Queue dashboard"
 					contextValue={contextValue}
 				/>
+				<ScanList />
 				<section className="min-w-0 rounded-[1.75rem] border border-white/10 bg-slate-950/45 p-4 shadow-xl shadow-black/20 backdrop-blur sm:p-5">
 					<div className="flex flex-col gap-4 border-b border-white/10 pb-4 lg:flex-row lg:items-end lg:justify-between">
 						<div>

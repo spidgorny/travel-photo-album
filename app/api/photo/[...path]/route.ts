@@ -2,7 +2,7 @@ import fs from "fs";
 import { Readable } from "stream";
 import mime from "mime-types";
 import invariant from "tiny-invariant";
-import config, { type ConfigSection } from "../../../../lib/config/config";
+import { getConfig, type ConfigSection } from "../../../../lib/config/config";
 import {
 	getSectionById,
 	jsonError,
@@ -27,10 +27,11 @@ interface RouteContext {
 export async function GET(_request: Request, { params }: RouteContext) {
 	const { path: pathSegments = [] } = await params;
 	const [sectionInput, ...filePath] = pathSegments;
-	const section = getSectionById(config.sections, sectionInput);
 	let fullPath: string | undefined;
+	let section: ConfigSection | undefined;
 
 	try {
+		section = getSectionById(getConfig().sections, sectionInput);
 		invariant(section, "section");
 		invariant(section.path, "section.path");
 		fullPath = joinSectionPath(section.path, filePath);

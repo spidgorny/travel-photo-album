@@ -10,6 +10,8 @@ import {
 } from "../lib/search/search-index.ts";
 import { closeThumbKvClient } from "../lib/media/thumb-store.ts";
 import { closeRedisClient } from "../lib/system/cache.ts";
+import { closeScanQueue } from "../lib/media/scan-queue.ts";
+import { closeProcessRegistry, createProcessReporter } from "../lib/system/process-registry.ts";
 
 const sections = (Array.isArray(config.sections) ? config.sections : []).map((section, index) => ({
 	...section,
@@ -18,7 +20,9 @@ const sections = (Array.isArray(config.sections) ? config.sections : []).map((se
 const requestedSections = getRequestedSections(sections, process.argv.slice(2));
 const startedAt = Date.now();
 let lastProgressLogAt = 0;
+const reporter = await createProcessReporter("search-run", `${requestedSections.length} collection(s)`);
 
+try {
 console.log(
 	`Indexing search metadata into ${getSearchIndexPath()} for ${requestedSections.length} collection(s)`,
 );
@@ -33,9 +37,14 @@ const elapsedSeconds = ((Date.now() - startedAt) / 1000).toFixed(1);
 console.log(
 	`Indexed ${indexedEntryCount} file row(s) in ${elapsedSeconds}s (${totalEntries} total entries in Typesense)`,
 );
-
-await Promise.allSettled([closeThumbKvClient(), closeRedisClient()]);
-closeSearchIndex();
+await reporter.finish("completed", `Indexed ${indexedEntryCount} file rows in ${elapsedSeconds}s`);
+} catch (error) {
+	await reporter.finish("failed", error instanceof Error ? error.message : String(error));
+	throw error;
+} finally {
+	await Promise.allSettled([closeThumbKvClient(), closeRedisClient(), closeScanQueue(), closeProcessRegistry()]);
+	closeSearchIndex();
+}
 
 function getRequestedSections(allSections: SearchSection[], args: string[]) {
 	const requestedValues: string[] = [];
@@ -82,6 +91,7 @@ function logIndexProgress(event: RebuildSearchIndexProgress) {
 	if (isThrottledPhase) {
 		lastProgressLogAt = now;
 	}
+	reporter.note(`${event.phase}${"sectionName" in event ? `: ${event.sectionName}` : ""}`);
 
 	switch (event.phase) {
  		case "prepare":

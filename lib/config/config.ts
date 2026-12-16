@@ -34,7 +34,8 @@ export const LAMBDA_ONWATER_TOKEN = "UYos5aRUb_4";
  * @property quantity {number}
  */
 
-export const lambdaBase = "https://pp6f5o6sy1.execute-api.us-east-2.amazonaws.com";
+export const lambdaBase =
+	"https://pp6f5o6sy1.execute-api.us-east-2.amazonaws.com";
 
 type SectionPathKey = "dockerPath" | "linuxPath" | "macPath" | "winPath";
 
@@ -59,7 +60,11 @@ function isRunningInDocker() {
 
 	try {
 		const cgroup = fs.readFileSync("/proc/1/cgroup", "utf8").toLowerCase();
-		return cgroup.includes("docker") || cgroup.includes("containerd") || cgroup.includes("kubepods");
+		return (
+			cgroup.includes("docker") ||
+			cgroup.includes("containerd") ||
+			cgroup.includes("kubepods")
+		);
 	} catch {
 		return false;
 	}
@@ -72,7 +77,10 @@ export function getRuntimePathKey(): SectionPathKey | undefined {
 	return platformPathKey[process.platform];
 }
 
-function getPathCandidates(section: RawConfigSection, pathKey?: SectionPathKey) {
+function getPathCandidates(
+	section: RawConfigSection,
+	pathKey?: SectionPathKey,
+) {
 	const runtimeCandidates =
 		pathKey === "dockerPath"
 			? [section?.dockerPath, section?.linuxPath]
@@ -92,7 +100,7 @@ function getPathCandidates(section: RawConfigSection, pathKey?: SectionPathKey) 
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 
-function loadRawConfig(): AppConfig {
+function loadRawConfig(): string {
 	// Resolve config.json relative to the repo root, which is two levels up from
 	// lib/config/. process.cwd() is the fallback for bundled/production runs
 	// (e.g. `next start` in Docker, where config.json is mounted into the cwd).
@@ -106,23 +114,24 @@ function loadRawConfig(): AppConfig {
 		try {
 			// config.json is provided at runtime (repo root or mounted in Docker),
 			// so opt out of build-time tracing of this dynamic path.
-			return JSON.parse(
-				fs.readFileSync(/*turbopackIgnore: true*/ candidate, "utf8"),
-			) as AppConfig;
-		} catch {
-			// try the next candidate
+			return fs.readFileSync(/*turbopackIgnore: true*/ candidate, "utf8");
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+				throw error;
+			}
 		}
 	}
 
-	throw new Error(`Unable to read config.json (tried: ${candidates.join(", ")})`);
+	throw new Error(
+		`Unable to read config.json (tried: ${candidates.join(", ")})`,
+	);
 }
-
-const rawConfig = loadRawConfig();
 
 export function resolveSection(section: RawConfigSection): ConfigSection {
 	const pathKey = getRuntimePathKey();
 	const resolvedPath = getPathCandidates(section, pathKey).find(
-		(candidate): candidate is string => typeof candidate === "string" && candidate.trim().length > 0,
+		(candidate): candidate is string =>
+			typeof candidate === "string" && candidate.trim().length > 0,
 	);
 
 	return {
@@ -131,11 +140,26 @@ export function resolveSection(section: RawConfigSection): ConfigSection {
 	};
 }
 
-const rawSections = Array.isArray(rawConfig?.sections) ? rawConfig.sections : [];
+let cachedContent: string | undefined;
+let cachedConfig: AppConfig | undefined;
 
-const config: AppConfig = {
-	...(rawConfig ?? {}),
-	sections: rawSections.map((section) => resolveSection(section as RawConfigSection)),
-};
+export function getConfig(): AppConfig {
+	const content = loadRawConfig();
+	if (cachedConfig && content === cachedContent) {
+		return cachedConfig;
+	}
 
-export default config;
+	const rawConfig = JSON.parse(content) as AppConfig;
+	const rawSections = Array.isArray(rawConfig?.sections)
+		? rawConfig.sections
+		: [];
+	const config: AppConfig = {
+		...rawConfig,
+		sections: rawSections.map((section) => resolveSection(section)),
+	};
+	cachedContent = content;
+	cachedConfig = config;
+	return config;
+}
+
+export default getConfig();

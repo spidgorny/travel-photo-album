@@ -2,7 +2,7 @@ import crypto from "crypto";
 import fs from "fs";
 import { Readable } from "stream";
 import invariant from "tiny-invariant";
-import config from "../../../../lib/config/config";
+import { getConfig } from "../../../../lib/config/config";
 import { DescriptionQueue } from "../../../../lib/media/description-queue";
 import {
 	descriptionJobActions,
@@ -40,7 +40,8 @@ export async function GET(_request: Request, { params }: RouteContext) {
 		const frameIndex = normalizeFrameIndex(requestUrl.searchParams.get("frame"));
 		const { path: pathSegments = [] } = await params;
 		const [sectionId, ...filePath] = pathSegments;
-		const section = getSectionById(config.sections, sectionId);
+		const sections = getConfig().sections;
+		const section = getSectionById(sections, sectionId);
 		invariant(section, "section");
 		invariant(section.path, "section.path");
 		const mediaKind = getMediaKind(filePath);
@@ -50,7 +51,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
 			});
 		}
 
-		const numericSectionId = getSectionIndex(config.sections, section);
+		const numericSectionId = getSectionIndex(sections, section);
 		const shouldWarmMetadata = mediaKind === "image";
 		const [thumb, storedMeta] = await Promise.all([
 			ensureSectionThumb(section, filePath, variant, frameIndex),

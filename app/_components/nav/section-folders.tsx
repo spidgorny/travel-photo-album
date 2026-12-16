@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import useSWR from "swr";
+import { useEffect, useRef, useState } from "react";
+import useSWR, { useSWRConfig } from "swr";
 import { fetcher } from "../../../lib/api/http";
 import type { FilesApiEntry, FilesResponse, UISection } from "../ui-types";
 import { buildApiPath, buildHomeHref } from "../url-paths";
 import { ErrorState, getErrorMessage } from "../widget/loading";
+import { useScans } from "../scan-list";
 
 const folderNameCollator = new Intl.Collator(undefined, {
 	numeric: true,
@@ -18,16 +19,15 @@ function joinFolderPath(parentPath: string, childPath: string) {
 }
 
 function isActiveBranch(activeFolder: string, folderPath: string) {
-	return activeFolder === folderPath || activeFolder.startsWith(`${folderPath}/`);
+	return (
+		activeFolder === folderPath || activeFolder.startsWith(`${folderPath}/`)
+	);
 }
 
 function labelFromFolder(folderPath: string) {
 	return (
+		folderPath.split("/").filter(Boolean).at(-1)?.replace(/[-_]+/g, " ") ??
 		folderPath
-			.split("/")
-			.filter(Boolean)
-			.at(-1)
-			?.replace(/[-_]+/g, " ") ?? folderPath
 	);
 }
 
@@ -59,6 +59,17 @@ export function SectionFolders({ section, folder = "" }: SectionFoldersProps) {
 				<p className="text-sm text-slate-400">
 					Expand branches lazily and jump straight to a folder timeline.
 				</p>
+				<div className="flex flex-wrap gap-2">
+					<ScanButton
+						key={`${section.name}/${activeFolder}`}
+						section={section}
+						folderPath={activeFolder}
+						label={activeFolder ? "Rescan selected folder" : "Rescan collection"}
+					/>
+					{activeFolder ? (
+						<ScanButton section={section} folderPath="" label="Rescan collection" />
+					) : null}
+				</div>
 			</div>
 			<div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
 				<SubFolders section={section} activeFolder={activeFolder} thePath="" />
@@ -73,7 +84,11 @@ interface SubFoldersProps {
 	thePath: string;
 }
 
-export function SubFolders({ section, activeFolder, thePath }: SubFoldersProps) {
+export function SubFolders({
+	section,
+	activeFolder,
+	thePath,
+}: SubFoldersProps) {
 	const requestUrl = buildApiPath("/api/files", section.name, thePath);
 	const { data, error, mutate } = useSWR<FilesResponse>(requestUrl, fetcher);
 	const files = Array.isArray(data?.files) ? data.files : [];
@@ -86,7 +101,9 @@ export function SubFolders({ section, activeFolder, thePath }: SubFoldersProps) 
 	if (error && !data) {
 		return (
 			<ErrorState
-				message={thePath ? "Failed to load subfolders." : "Failed to load folders."}
+				message={
+					thePath ? "Failed to load subfolders." : "Failed to load folders."
+				}
 				error={error}
 				details={getErrorMessage(error)}
 				onRetry={() => mutate()}
@@ -112,7 +129,11 @@ export function SubFolders({ section, activeFolder, thePath }: SubFoldersProps) 
 	}
 
 	return (
-		<ul className={thePath ? "mt-2 space-y-2 border-l border-white/10 pl-4" : "space-y-2"}>
+		<ul
+			className={
+				thePath ? "mt-2 space-y-2 border-l border-white/10 pl-4" : "space-y-2"
+			}
+		>
 			{error ? (
 				<li>
 					<ErrorState
@@ -173,7 +194,9 @@ function FolderNode({
 					className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/10 bg-slate-950/70 text-slate-300 transition hover:border-sky-300/30 hover:text-white"
 					onClick={() => setIsOpen((open) => !open)}
 					type="button"
-					aria-label={isOpen ? `Collapse ${folderName}` : `Expand ${folderName}`}
+					aria-label={
+						isOpen ? `Collapse ${folderName}` : `Expand ${folderName}`
+					}
 				>
 					<span
 						className={[
@@ -193,10 +216,101 @@ function FolderNode({
 					</div>
 					<div className="truncate text-xs text-slate-400">{folderPath}</div>
 				</Link>
+				<ScanButton section={section} folderPath={folderPath} />
 			</div>
 			{isOpen && (
-				<SubFolders section={section} activeFolder={activeFolder} thePath={folderPath} />
+				<SubFolders
+					section={section}
+					activeFolder={activeFolder}
+					thePath={folderPath}
+				/>
 			)}
 		</li>
+	);
+}
+
+function ScanButton({
+	section,
+	folderPath,
+	label = "Scan",
+}: {
+	section: UISection;
+	folderPath: string;
+	label?: string;
+}) {
+	const { data, mutate: refreshScans } = useScans();
+	const { mutate } = useSWRConfig();
+	const [jobId, setJobId] = useState<string | null>(null);
+	const [message, setMessage] = useState("");
+	const [submitting, setSubmitting] = useState(false);
+	const invalidatedId = useRef<string | null>(null);
+	const job = data?.scans.find((scan) => scan.id === jobId);
+
+	useEffect(() => {
+		if (!job || job.state !== "completed" || invalidatedId.current === job.id)
+			return;
+		invalidatedId.current = job.id;
+		void mutate(
+			(key) =>
+				typeof key === "string" &&
+				(key.startsWith("/api/files/") ||
+					key.startsWith("/api/filesByDate/") ||
+					key.startsWith("/api/dates/")),
+		);
+	}, [job, mutate]);
+
+	async function startScan() {
+		setSubmitting(true);
+		setMessage("");
+		try {
+			const response = await fetch("/api/scans", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					section: section.name,
+					folder: folderPath ? folderPath.split("/") : [],
+				}),
+			});
+			const payload = await response.json();
+			if (!response.ok)
+				throw new Error(payload.message || "Unable to start scan");
+			setJobId(payload.id);
+			setMessage(
+				payload.duplicate ? "Already queued or running" : "Scan queued",
+			);
+			await refreshScans();
+		} catch (error) {
+			setMessage(
+				error instanceof Error ? error.message : "Unable to start scan",
+			);
+		} finally {
+			setSubmitting(false);
+		}
+	}
+
+	return (
+		<div className="min-w-0">
+			<button
+				type="button"
+				onClick={startScan}
+				disabled={
+					submitting ||
+					(!!job && ["waiting", "active", "delayed"].includes(job.state))
+				}
+				className="rounded-lg border border-white/10 px-2 py-1 text-xs text-sky-200 hover:border-sky-300/50 disabled:opacity-50"
+				aria-label={`Scan ${folderPath || section.name} recursively`}
+			>
+				{submitting ? "Starting…" : label}
+			</button>
+			{message || job ? (
+				<p
+					role="status"
+					className="max-w-40 break-words text-xs text-slate-400"
+				>
+					{message}
+					{job ? ` · ${job.state}${job.failure ? `: ${job.failure}` : ""}` : ""}
+				</p>
+			) : null}
+		</div>
 	);
 }
