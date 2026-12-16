@@ -1,5 +1,4 @@
 import fs from "fs/promises";
-import type { ConfigSection } from "../config/config.ts";
 import { normalizeStoredDescription } from "../media/file-meta.ts";
 import type { ThumbImageMetaData } from "../media/thumb-jobs.ts";
 
@@ -15,13 +14,9 @@ export function isAutoDescriptionEnabled() {
 }
 
 export async function maybeGenerateImageDescription({
-	section,
-	filePath,
 	thumb,
 	metaData,
 }: {
-	section: ConfigSection;
-	filePath: string[];
 	thumb: {
 		kind: "buffer" | "file";
 		buffer?: Buffer;
@@ -35,19 +30,9 @@ export async function maybeGenerateImageDescription({
 		return existingDescription;
 	}
 
-	try {
-		const imagePayload = await readThumbPayload(thumb);
-		const description = await requestOllamaCaption(imagePayload);
-		return normalizeStoredDescription(description);
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		console.warn(
-			"image-description",
-			`caption generation failed for ${section.name}:${filePath.join("/")}`,
-			message,
-		);
-		return undefined;
-	}
+	const imagePayload = await readThumbPayload(thumb);
+	const description = await requestOllamaCaption(imagePayload);
+	return normalizeStoredDescription(description);
 }
 
 async function readThumbPayload(thumb: {

@@ -79,7 +79,12 @@ test("scans only a safe subtree, deduplicates active scans, and tracks processes
 			await import("../lib/media/scan-processor.ts");
 		const { enqueueFolderScan, closeScanQueue, getScanRecords } =
 			await import("../lib/media/scan-queue.ts");
-		const { closeThumbKvClient } = await import("../lib/media/thumb-store.ts");
+		const { closeThumbKvClient, hasStoredSectionThumb, storeThumb } =
+			await import("../lib/media/thumb-store.ts");
+		const { readStoredMetaForFile, writeStoredMetaForFile } =
+			await import("../lib/media/file-meta.ts");
+		const { getEnsureSectionThumbVariant } =
+			await import("../lib/media/media-worker.ts");
 		const { storeFolderListing, readStoredFolderListing } =
 			await import("../lib/media/folder-store.ts");
 		const { createProcessReporter, getTrackedProcesses, closeProcessRegistry } =
@@ -241,6 +246,59 @@ test("scans only a safe subtree, deduplicates active scans, and tracks processes
 			(await scans.getJobLogs(retry.id)).logs.join("\n"),
 			/attempt 2/,
 		);
+
+		const variant = getEnsureSectionThumbVariant({});
+		assert.equal(
+			await storeThumb(
+				"test",
+				["02", "one.jpg"],
+				{
+					buffer: Buffer.from("cached thumbnail"),
+					mimeType: "image/jpeg",
+				},
+				variant,
+			),
+			true,
+		);
+		await writeStoredMetaForFile(section, ["02", "one.jpg"], {
+			COMPUTED: { Width: 16, Height: 16 },
+			phash: "0123456789abcdef",
+			description: "Already described",
+		});
+		assert.equal(
+			await hasStoredSectionThumb(section, ["02", "one.jpg"], variant),
+			true,
+		);
+		assert.equal(
+			(await readStoredMetaForFile(section, ["02", "one.jpg"]))?.description,
+			"Already described",
+		);
+		const diskSection = { ...section, thumbPath: path.join(root, ".thumbs") };
+		await writeStoredMetaForFile(diskSection, ["02", "one.jpg"], {
+			COMPUTED: { Width: 16, Height: 16 },
+			description: "Disk metadata",
+		});
+		assert.equal(
+			(await readStoredMetaForFile(diskSection, ["02", "one.jpg"]))
+				?.description,
+			"Disk metadata",
+		);
+		const rescan = await scanCollection({
+			collectionInput: "test",
+			folder: ["02"],
+			sectionOverride: section,
+			sectionIdOverride: 0,
+		});
+		assert.equal(rescan.enqueued, 1);
+		assert.equal(rescan.skipped, 2);
+		const secondRescan = await scanCollection({
+			collectionInput: "test",
+			folder: ["02"],
+			sectionOverride: section,
+			sectionIdOverride: 0,
+		});
+		assert.equal(secondRescan.enqueued, 0);
+		assert.equal(secondRescan.skipped, 3);
 		await worker.close();
 		worker = undefined;
 		const next = await enqueueFolderScan(scans, {

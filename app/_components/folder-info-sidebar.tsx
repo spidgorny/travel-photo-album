@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import useSWR from "swr";
 import { fetcher } from "../../lib/api/http";
 import type { FolderInfoResponse } from "./ui-types";
+import { buildApiPath } from "./url-paths";
 import { ErrorState, Loading, getErrorMessage } from "./widget/loading";
 
 interface FolderInfoSidebarProps {
@@ -19,8 +20,7 @@ export function FolderInfoSidebar({
 	sectionName,
 	folder = "",
 }: FolderInfoSidebarProps) {
-	const apiUrl =
-		sectionName ? (folder ? `/api/folder-info/${sectionName}/${folder}` : `/api/folder-info/${sectionName}`) : null;
+	const apiUrl = sectionName ? buildApiPath("/api/folder-info", sectionName, folder) : null;
 	const { data, error, isLoading, mutate } = useSWR<FolderInfoResponse>(isOpen ? apiUrl : null, fetcher);
 
 	useEffect(() => {

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { AppHeader } from "./app-header";
 import { GalleryFor } from "./gallery";
-import { SectionFolders } from "./nav/section-folders";
+import { ScanButton, SectionFolders } from "./nav/section-folders";
 import type { UISection } from "./ui-types";
 import { buildHomeHref } from "./url-paths";
 
@@ -42,7 +42,20 @@ export function PhotoAlbumShell({
 
 					<section className="min-w-0 flex-1 rounded-[1.75rem] border border-white/10 bg-slate-950/45 p-4 shadow-xl shadow-black/20 backdrop-blur sm:p-5">
 						{section ? (
-							<GalleryFor section={section} folder={folder} />
+							<>
+								<div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+									<p className="min-w-0 break-all text-sm text-slate-400">
+										Current folder: {folder || section.name}
+									</p>
+									<ScanButton
+										key={`${section.name}/${folder}`}
+										section={section}
+										folderPath={folder}
+										label={folder ? "Scan / rescan folder" : "Scan / rescan collection"}
+									/>
+								</div>
+								<GalleryFor section={section} folder={folder} />
+							</>
 						) : (
 							<SectionPicker sections={sections} />
 						)}

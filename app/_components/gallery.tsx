@@ -6,7 +6,7 @@ import useSWR from "swr";
 import { fetcher } from "../../lib/api/http";
 import { FolderInfoSidebar } from "./folder-info-sidebar";
 import { GalleryOneDay } from "./gallery-one-day";
-import { buildDayAnchorId, createGoogleMapsHref } from "./url-paths";
+import { buildApiPath, buildDayAnchorId, createGoogleMapsHref } from "./url-paths";
 import type { DatesResponse, DaySummary, UISection } from "./ui-types";
 import { ErrorState, Loading, getErrorMessage } from "./widget/loading";
 
@@ -20,10 +20,8 @@ export function GalleryFor({ section, folder = "" }: GalleryForProps) {
 	const pathname = usePathname();
 	const searchParams = useSearchParams();
 	const requestedPage = normalizePageNumber(searchParams.get("page"));
-	const apiUrl =
-		requestedPage > 1
-			? `/api/dates/${section.name}/${folder}?page=${requestedPage}`
-			: `/api/dates/${section.name}/${folder}`;
+	const datesPath = buildApiPath("/api/dates", section.name, folder);
+	const apiUrl = requestedPage > 1 ? `${datesPath}?page=${requestedPage}` : datesPath;
 	const { data, error, mutate } = useSWR<DatesResponse>(apiUrl, fetcher);
 	const [isFolderInfoOpen, setIsFolderInfoOpen] = useState(false);
 

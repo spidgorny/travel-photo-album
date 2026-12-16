@@ -5,7 +5,7 @@
 	"type": "module",
 	"scripts": {
 		"predev": "docker compose up -d --wait typesense kvrocks redis",
-		"dev": "next dev",
+		"dev": "tsx scripts/dev.ts",
 		"build": "next build",
 		"start": "next start",
 		"lint": "eslint .",

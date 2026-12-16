@@ -9,6 +9,15 @@ stack?: string[];
 [key: string]: unknown;
 }
 
+export function decodePathSegments(segments: string[]): string[] | null {
+try {
+	return segments.map((segment) => decodeURIComponent(segment));
+} catch (error) {
+	if (error instanceof URIError) return null;
+	throw error;
+}
+}
+
 export function isSafePathSegments(segments: string[]): boolean {
 return segments.every((segment) =>
 	typeof segment === "string" &&

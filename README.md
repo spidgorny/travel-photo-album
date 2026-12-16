@@ -210,7 +210,9 @@ Important defaults from `.env.example`:
 ### 4. Start the app
 
 The `dev` script starts and waits for the required local Docker services (`typesense`,
-`kvrocks`, and `redis`) before starting Next.js.
+`kvrocks`, and `redis`), then runs Next.js and the local description worker together.
+The worker waits without consuming jobs until Ollama is reachable; configure
+`OLLAMA_BASE_URL` and `OLLAMA_MODEL` and restart the script if either is missing.
 
 ```bash
 npm run dev
@@ -221,10 +223,10 @@ Then open <http://localhost:3000>.
 ## Optional workers with Docker
 
 The required local services are started automatically by `npm run dev`. To also run the
-background workers and search indexer, start them with:
+media worker and search indexer, start them with:
 
 ```bash
-docker compose up -d typesense kvrocks redis media-worker description-worker search-indexer
+docker compose up -d typesense kvrocks redis media-worker search-indexer
 ```
 
 The **Processes** footer shows scan activity, the search indexer, connected media
@@ -233,8 +235,8 @@ progress and logs. These are Redis-backed process logs, not Docker container log
 jobs started before upgrading and restarting the workers may have no logs.
 
 Use **Scan** beside a folder or the collection root to recursively discover and
-enqueue its media. The media worker must be running; `npm run dev` starts only the
-dependency services, not workers. Identical queued or running scans are reused.
+enqueue its media. The media worker must be running; `npm run dev` does not start it.
+Identical queued or running scans are reused.
 A rescan skips files with stored thumbnails, metadata, perceptual hashes and,
 when description processing is configured, descriptions. Missing results are
 queued without forcing existing results to be regenerated. The description worker

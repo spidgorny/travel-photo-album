@@ -861,7 +861,7 @@ async function indexSectionFromThumbMetaFiles(
 			.relative(section.thumbPath, path.dirname(metaFilePath))
 			.split(path.sep)
 			.filter(Boolean);
-		const storedMeta = await readStoredMetaDirectory(section, folderParts);
+		const storedMeta = await readStoredMetaDirectory(section, [...folderParts, "meta.json"]);
 		for (const [relativeFilePath, fileMeta] of Object.entries(storedMeta)) {
 			const filePath = folderParts.length
 				? path.posix.join(...folderParts, relativeFilePath)

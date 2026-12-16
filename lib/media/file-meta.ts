@@ -180,9 +180,8 @@ export async function readStoredMetaForFile(
 	section: ConfigSection,
 	filePath: string[],
 ): Promise<StoredDirectoryMetaEntry | null> {
-	const directoryPath = filePath.slice(0, -1);
 	const fileName = path.basename(filePath.join("/"));
-	const metaData = await readStoredMetaDirectory(section, directoryPath);
+	const metaData = await readStoredMetaDirectory(section, filePath);
 	const storedMeta = metaData[fileName] ?? null;
 	const faceMeta = await readStoredFaceDataForFile(section, filePath);
 	return mergeStoredMetaWithFaceData(storedMeta, faceMeta);

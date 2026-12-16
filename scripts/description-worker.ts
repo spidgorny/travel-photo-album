@@ -17,7 +17,29 @@ import {
 	processDescriptionJob,
 	resolveDescriptionJobName,
 } from "../lib/media/description-worker.ts";
+import { isAutoDescriptionEnabled, ollamaBaseUrl } from "../lib/media/image-description.ts";
 import { closeThumbKvClient } from "../lib/media/thumb-store.ts";
+
+if (!isAutoDescriptionEnabled()) {
+	console.error("Description worker is waiting: set OLLAMA_BASE_URL and OLLAMA_MODEL and restart it.");
+	while (true) await new Promise((resolve) => setTimeout(resolve, 60_000));
+}
+
+let waitingForOllama = false;
+while (true) {
+	try {
+		const endpoint = new URL("api/tags", `${ollamaBaseUrl.replace(/\/+$/, "")}/`);
+		const response = await fetch(endpoint, { signal: AbortSignal.timeout(3000) });
+		if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
+		break;
+	} catch (error) {
+		if (!waitingForOllama) {
+			console.warn("Description worker is waiting for Ollama:", error instanceof Error ? error.message : String(error));
+			waitingForOllama = true;
+		}
+		await new Promise((resolve) => setTimeout(resolve, 5000));
+	}
+}
 
 const connection = createDescriptionQueueConnection();
 if (!connection) {

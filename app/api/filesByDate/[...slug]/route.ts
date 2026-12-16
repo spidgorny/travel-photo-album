@@ -56,10 +56,9 @@ export async function GET(request: Request, { params }: RouteContext) {
 				const filePath = String(file.dirPath ?? file.path)
 					.split("/")
 					.filter(Boolean);
-				const directoryPath = filePath.slice(0, -1);
-				const metaCacheKey = getStoredMetaDirectoryKey(section, directoryPath);
+				const metaCacheKey = getStoredMetaDirectoryKey(section, filePath);
 				const directoryMetaPromise =
-					metaCache.get(metaCacheKey) ?? readStoredMetaDirectory(section, directoryPath);
+					metaCache.get(metaCacheKey) ?? readStoredMetaDirectory(section, filePath);
 				metaCache.set(metaCacheKey, directoryMetaPromise);
 				const [dimensions, storedMeta] = await Promise.all([
 					getImageDimensions(section, filePath, undefined, undefined, { kvOnly: true }),

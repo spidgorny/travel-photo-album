@@ -1,5 +1,6 @@
 // @ts-nocheck
 import invariant from "tiny-invariant";
+import { getConfig } from "../config/config.ts";
 import { descriptionJobActions } from "../media/description-jobs.ts";
 import {
 	buildImageMetaData,
@@ -17,6 +18,7 @@ import {
 } from "../media/media-worker.ts";
 import { upsertSearchEntryFromStoredMeta } from "../search/search-index.ts";
 import { ensureSectionThumb, getMediaKind, isVideoPath } from "../media/thumb-store.ts";
+import { serializeSectionForWorker } from "../media/thumb-jobs.ts";
 
 export const descriptionWorkerJobNames = {
 	generateImageDescription: descriptionJobActions.generateImageDescription,
@@ -39,6 +41,17 @@ export function resolveDescriptionJobName(jobName, payload) {
 	return payload?.action || jobName;
 }
 
+export function resolveDescriptionSection(section, localSection) {
+	if (
+		section &&
+		localSection?.name === section.name &&
+		serializeSectionForWorker(localSection).path === section.path
+	) {
+		return { ...section, path: localSection.path };
+	}
+	return section;
+}
+
 export async function processDescriptionJob(jobName, payload) {
 	const resolvedJobName = resolveDescriptionJobName(jobName, payload);
 	invariant(resolvedJobName, "job name is required");
@@ -53,7 +66,10 @@ export async function processDescriptionJob(jobName, payload) {
 
 async function warmImageDescription(payload) {
 	const sectionId = Number(payload?.sectionId);
-	const section = resolveSection(sectionId, payload?.section);
+	const section = resolveDescriptionSection(
+		resolveSection(sectionId, payload?.section),
+		getConfig().sections?.[sectionId],
+	);
 	const filePath = normalizeFilePath(payload?.filePath);
 	invariant(Number.isInteger(sectionId), "sectionId is required for generate-image-description");
 	invariant(section, "section not found");
@@ -67,12 +83,7 @@ async function warmImageDescription(payload) {
 		};
 	}
 	if (!isAutoDescriptionEnabled()) {
-		return {
-			action: descriptionWorkerJobNames.generateImageDescription,
-			filePath: filePath.join("/"),
-			skipped: true,
-			reason: "disabled",
-		};
+		throw new Error("Description generation requires OLLAMA_BASE_URL and OLLAMA_MODEL");
 	}
 	if (getMediaKind(filePath) !== "image" || isVideoPath(filePath)) {
 		return {
@@ -95,18 +106,11 @@ async function warmImageDescription(payload) {
 	const thumb = await ensureSectionThumb(section, filePath, variant);
 	const metaData = existingMeta ?? (await buildImageMetaData(section, filePath));
 	const generatedDescription = await maybeGenerateImageDescription({
-		section,
-		filePath,
 		thumb,
 		metaData,
 	});
 	if (!generatedDescription) {
-		return {
-			action: descriptionWorkerJobNames.generateImageDescription,
-			filePath: filePath.join("/"),
-			skipped: true,
-			reason: "no-description-generated",
-		};
+		throw new Error("Ollama returned an empty description");
 	}
 	const nextMeta = {
 		...metaData,

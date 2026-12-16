@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import type { UISection } from "../ui-types";
+import { buildHomeHref } from "../url-paths";
 
 interface SectionsNavProps {
 	sections?: UISection[];
@@ -14,7 +15,7 @@ export function SectionsNav({ sections = [], sectionId }: SectionsNavProps) {
 			{sections.map((section, index) => (
 				<li key={section.id ?? index}>
 					<Link
-						href={`/?section=${section.name}`}
+						href={buildHomeHref(section.name)}
 						className={[
 							"group flex items-center justify-between rounded-2xl border px-4 py-3 transition",
 							index === sectionId

@@ -229,7 +229,7 @@ function FolderNode({
 	);
 }
 
-function ScanButton({
+export function ScanButton({
 	section,
 	folderPath,
 	label = "Scan",

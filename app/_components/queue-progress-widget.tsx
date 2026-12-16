@@ -94,9 +94,6 @@ export function QueueProgressWidget() {
 					{processed}/{totalObserved || processed}
 				</div>
 			</div>
-			<div className="mt-3 text-xs font-medium uppercase tracking-[0.18em] text-sky-100/80">
-				View queue details
-			</div>
 			{error ? (
 				<div className="mt-3">
 					<ErrorState
