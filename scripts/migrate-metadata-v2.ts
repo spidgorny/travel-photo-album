@@ -10,6 +10,9 @@ import {
 	migrateLegacyMetadataDirectory,
 } from "../lib/media/metadata-dao.ts";
 import { closeThumbKvClient } from "../lib/media/thumb-store.ts";
+import { Logger } from "../lib/system/logger.ts";
+
+const logger = new Logger("migrate-metadata-v2");
 
 async function findDirectories(
 	section: ConfigSection,
@@ -57,7 +60,7 @@ export async function migrateMetadataSections(
 	let failures = 0;
 	for (const section of sections) {
 		if (section.thumbPath) {
-			console.log(`${section.name}: disk metadata; skipped`);
+			logger.log(`${section.name}: disk metadata; skipped`);
 			continue;
 		}
 		try {
@@ -73,7 +76,7 @@ export async function migrateMetadataSections(
 				created += result.created;
 				existing += result.existing;
 			}
-			console.log(`${section.name}: checked ${folders.length} directories`);
+			logger.log(`${section.name}: checked ${folders.length} directories`);
 		} catch (error) {
 			failures++;
 			console.error(
@@ -81,7 +84,7 @@ export async function migrateMetadataSections(
 			);
 		}
 	}
-	console.log(
+	logger.log(
 		`${apply ? "Migrated" : "Would migrate"}: ${created}; already v2: ${existing}; legacy entries examined: ${files}`,
 	);
 	if (checkUnmapped && unmatched.size) {

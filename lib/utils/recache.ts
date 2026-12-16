@@ -2,6 +2,9 @@
 import slugify from "slugify";
 import fs from "fs";
 import recache from "recache";
+import { Logger } from "../system/logger.ts";
+
+const logger = new Logger("recache");
 
 export async function initRecache(cachePath) {
 	const cacheFile = "/tmp/" + slugify(cachePath).replace(":", "-") + ".json";
@@ -33,8 +36,8 @@ export async function initRecache(cachePath) {
 				store: false, // Enable file content storage
 			},
 			(cache) => {
-				console.log();
-				console.log("Cache ready!", cacheFile);
+				logger.log();
+				logger.log("Cache ready!", cacheFile);
 				const jsonData = JSON.stringify(
 					Array.from(cache._container.entries()),
 					(key, value) =>
@@ -46,11 +49,11 @@ export async function initRecache(cachePath) {
 			}
 		);
 		cache.on("error", (error) => {
-			console.log("Something unexpected happened");
-			console.log(error.stack);
+			logger.log("Something unexpected happened");
+			logger.log(error.stack);
 		});
 		cache.on("update", (cache) => {
-			console.log("Cache updated!");
+			logger.log("Cache updated!");
 		});
 	});
 }

@@ -13,6 +13,9 @@ import { closeRedisClient } from "../lib/system/cache.ts";
 import { closeScanQueue, getScanQueue } from "../lib/media/scan-queue.ts";
 import { closeProcessRegistry, createProcessReporter, getProcessRegistryClient } from "../lib/system/process-registry.ts";
 import { acquireSearchRebuildLock } from "../lib/search/rebuild-request.ts";
+import { Logger } from "../lib/system/logger.ts";
+
+const logger = new Logger("index-search");
 
 class SearchRebuildBusyError extends Error {}
 
@@ -36,10 +39,10 @@ let lastProgressLogAt = 0;
 const structuredLogs = process.env.SEARCH_INDEXER_STRUCTURED_LOGS === "1";
 function report(message: string, fields: Record<string, string | number | boolean | undefined> = {}) {
 	if (!structuredLogs) {
-		console.log(message);
+		logger.log(message);
 		return;
 	}
-	console.log("search_indexer.progress", {
+	logger.log("search_indexer.progress", {
 		"search_indexer.result": "succeeded",
 		...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)),
 	});

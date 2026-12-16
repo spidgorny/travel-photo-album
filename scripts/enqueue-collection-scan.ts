@@ -54,6 +54,9 @@ import {
 	isSupportedMediaPath,
 	isVideoPath,
 } from "../lib/media/thumb-store.ts";
+import { Logger } from "../lib/system/logger.ts";
+
+const logger = new Logger("enqueue-collection-scan");
 
 const batchSize = 250;
 
@@ -110,11 +113,11 @@ export async function scanCollection({
 		});
 	};
 	logScan("start", `Resolved collection: ${section.name}`, { "collection.path": section.path });
-	if (!structuredLogs) console.log(`Root path: ${section.path}`);
+	if (!structuredLogs) logger.log(`Root path: ${section.path}`);
 	const queue = createMediaQueue();
 	let descriptionQueue = null;
 	try {
-		if (!structuredLogs) console.log("Validating BullMQ connection...");
+		if (!structuredLogs) logger.log("Validating BullMQ connection...");
 		await validateBullMqConnection(queue, mediaJobNames.warmSectionFile);
 		if (isDescriptionQueueConfigured()) {
 			descriptionQueue = new Queue(descriptionQueueName, {
@@ -130,8 +133,8 @@ export async function scanCollection({
 			await validateBullMqConnection(descriptionQueue, descriptionQueueName);
 		}
 		if (!structuredLogs) {
-			console.log("BullMQ connection OK.");
-			console.log("Scanning folders recursively...");
+			logger.log("BullMQ connection OK.");
+			logger.log("Scanning folders recursively...");
 		}
 
 		const scanStats = { directories: 0, files: 0, inaccessibleDirectories: 0 };
@@ -277,7 +280,7 @@ export async function scanCollection({
 				"scan.skipped": skipped,
 			},
 		);
-		if (!structuredLogs) console.log(
+		if (!structuredLogs) logger.log(
 			`Queued ${enqueued} warmup jobs (${skipped} skipped) in ${formatDuration(Date.now() - startedAt)}`,
 		);
 		const warning = scanStats.inaccessibleDirectories
@@ -299,7 +302,7 @@ async function main() {
 		process.argv.slice(2),
 	);
 	if (!collectionInput) {
-		console.log(
+		logger.log(
 			"Usage: npm run queue:scan -- <collection-name> [--force] [--force-rotated]",
 		);
 		return;

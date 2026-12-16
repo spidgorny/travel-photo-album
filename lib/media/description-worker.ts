@@ -19,6 +19,9 @@ import {
 import { upsertSearchEntryFromStoredMeta } from "../search/search-index.ts";
 import { ensureSectionThumb, getMediaKind, isVideoPath } from "../media/thumb-store.ts";
 import { serializeSectionForWorker } from "../media/thumb-jobs.ts";
+import { Logger } from "../system/logger.ts";
+
+const logger = new Logger("description-worker");
 
 export const descriptionWorkerJobNames = {
 	generateImageDescription: descriptionJobActions.generateImageDescription,
@@ -112,7 +115,7 @@ async function warmImageDescription(payload) {
 	if (!generatedDescription) {
 		throw new Error("Ollama returned an empty description");
 	}
-	console.log("description_worker.generated_description", {
+	logger.log("description_worker.generated_description", {
 		"description_worker.result": "succeeded",
 		"media.file_path": filePath.join("/"),
 		"description": generatedDescription,

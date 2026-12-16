@@ -20,6 +20,9 @@ import {
 import { isAutoDescriptionEnabled, ollamaBaseUrl, ollamaModel } from "../lib/media/image-description.ts";
 import { closeThumbKvClient } from "../lib/media/thumb-store.ts";
 import { ensureOllamaModel } from "../lib/system/ollama-model.ts";
+import { Logger } from "../lib/system/logger.ts";
+
+const logger = new Logger("description-worker");
 
 if (!isAutoDescriptionEnabled()) {
 	console.error("description_worker.configuration", {
@@ -104,7 +107,7 @@ async function logQueueDepth() {
 	const queued = (counts.waiting ?? 0) + (counts.delayed ?? 0);
 	const currentTotal = processedThisRun + active + queued;
 	totalObserved = Math.max(totalObserved, currentTotal);
-	console.log("description_worker.queue_depth", {
+	logger.log("description_worker.queue_depth", {
 		"description_worker.result": "succeeded",
 		"queue.processed": processedThisRun,
 		"queue.active": active,
@@ -114,7 +117,7 @@ async function logQueueDepth() {
 }
 
 worker.on("ready", () => {
-	console.log("description_worker.start", {
+	logger.log("description_worker.start", {
 		"description_worker.result": "succeeded",
 		"queue.name": descriptionQueueName,
 		"queue.prefix": descriptionQueuePrefix,
@@ -128,7 +131,7 @@ worker.on("ready", () => {
 worker.on("active", (job) => {
 	const jobName = resolveDescriptionJobName(job.name, job.data);
 	if (jobName === descriptionJobActions.generateImageDescription) {
-		console.log("description_worker.job", {
+		logger.log("description_worker.job", {
 			"description_worker.result": "started",
 			"job.id": job.id ?? "",
 			"media.file_path": formatJobFilePath(job.data?.filePath),
@@ -138,7 +141,7 @@ worker.on("active", (job) => {
 
 worker.on("completed", (job, result) => {
 	const filePath = formatJobFilePath(result?.filePath ?? job?.data?.filePath);
-	console.log("description_worker.job", {
+	logger.log("description_worker.job", {
 		"description_worker.result": "completed",
 		"job.id": job.id ?? "",
 		"media.file_path": filePath,
@@ -175,7 +178,7 @@ async function shutdown(signal, exitCode = 0) {
 		return;
 	}
 	shuttingDown = true;
-	console.log("description_worker.shutdown", { "description_worker.result": "started", "process.signal": signal });
+	logger.log("description_worker.shutdown", { "description_worker.result": "started", "process.signal": signal });
 	await worker.close().catch((error) => {
 		console.error("description_worker.shutdown", { "description_worker.result": "failed", "error.message": error.message });
 		exitCode = 1;
@@ -185,7 +188,7 @@ async function shutdown(signal, exitCode = 0) {
 		exitCode = 1;
 	});
 	await Promise.allSettled([closeThumbKvClient(), closeRedisClient()]);
-	console.log("description_worker.shutdown", {
+	logger.log("description_worker.shutdown", {
 		"description_worker.result": exitCode === 0 ? "completed" : "failed",
 	});
 	process.exit(exitCode);

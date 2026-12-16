@@ -17,6 +17,9 @@ import {
 	replaceV2MetadataIfUnchanged,
 	scanV2MetadataEntries,
 } from "../lib/media/metadata-dao.ts";
+import { Logger } from "../lib/system/logger.ts";
+
+const logger = new Logger("index-geolocation");
 
 async function main() {
 	const { force } = parseArgs(process.argv.slice(2));
@@ -43,7 +46,7 @@ async function main() {
 	let invalidJsonKeys = 0;
 	const match = getLegacyMetadataDirectoryPattern();
 
-	console.log(`Scanning ${match}...`);
+	logger.log(`Scanning ${match}...`);
 
 	for await (const batch of client.scanIterator({ MATCH: match, COUNT: 200 })) {
 		const keys = Array.isArray(batch) ? batch : [batch];
@@ -92,21 +95,21 @@ async function main() {
 				if (!force && entry.location && typeof entry.location === "object") {
 					filesWithExistingLocation += 1;
 					skippedAlreadyHasLocation += 1;
-					console.log(
+					logger.log(
 						`skip ${key} :: ${fileName} :: GPS ${gpsLabel} -> ${locationLabel} (already has location)`,
 					);
 					continue;
 				}
 				if (!location) {
 					skippedNoCityMatch += 1;
-					console.log(`skip ${key} :: ${fileName} :: GPS ${gpsLabel} -> no city match`);
+					logger.log(`skip ${key} :: ${fileName} :: GPS ${gpsLabel} -> no city match`);
 					continue;
 				}
 				const previousLocation = JSON.stringify(entry.location ?? null);
 				const nextLocation = JSON.stringify(location);
 				if (previousLocation === nextLocation) {
 					skippedUnchanged += 1;
-					console.log(
+					logger.log(
 						`skip ${key} :: ${fileName} :: GPS ${gpsLabel} -> ${locationLabel} (unchanged)`,
 					);
 					continue;
@@ -117,7 +120,7 @@ async function main() {
 				};
 				keyChanged = true;
 				updatedEntries += 1;
-				console.log(`update ${key} :: ${fileName} :: GPS ${gpsLabel} -> ${locationLabel}`);
+				logger.log(`update ${key} :: ${fileName} :: GPS ${gpsLabel} -> ${locationLabel}`);
 			}
 
 			if (!keyChanged) {
@@ -128,23 +131,23 @@ async function main() {
 				throw new Error(`Metadata changed while indexing ${key}; rerun geolocation indexing`);
 			}
 			updatedKeys += 1;
-			console.log(`updated ${key}`);
+			logger.log(`updated ${key}`);
 		}
 	}
 
-	console.log("Geolocation index complete:");
-	console.log(`  keys scanned: ${scannedKeys}`);
-	console.log(`  keys updated: ${updatedKeys}`);
-	console.log(`  keys with invalid JSON: ${invalidJsonKeys}`);
-	console.log(`  files scanned: ${scannedEntries}`);
-	console.log(`  files with stored metadata: ${filesWithStoredMeta}`);
-	console.log(`  files with GPS EXIF: ${filesWithGps}`);
-	console.log(`  files with detected city: ${filesWithResolvedCity}`);
-	console.log(`  files already containing location: ${filesWithExistingLocation}`);
-	console.log(`  files updated: ${updatedEntries}`);
-	console.log(`  skipped (already has location): ${skippedAlreadyHasLocation}`);
-	console.log(`  skipped (no city match): ${skippedNoCityMatch}`);
-	console.log(`  skipped (unchanged): ${skippedUnchanged}`);
+	logger.log("Geolocation index complete:");
+	logger.log(`  keys scanned: ${scannedKeys}`);
+	logger.log(`  keys updated: ${updatedKeys}`);
+	logger.log(`  keys with invalid JSON: ${invalidJsonKeys}`);
+	logger.log(`  files scanned: ${scannedEntries}`);
+	logger.log(`  files with stored metadata: ${filesWithStoredMeta}`);
+	logger.log(`  files with GPS EXIF: ${filesWithGps}`);
+	logger.log(`  files with detected city: ${filesWithResolvedCity}`);
+	logger.log(`  files already containing location: ${filesWithExistingLocation}`);
+	logger.log(`  files updated: ${updatedEntries}`);
+	logger.log(`  skipped (already has location): ${skippedAlreadyHasLocation}`);
+	logger.log(`  skipped (no city match): ${skippedNoCityMatch}`);
+	logger.log(`  skipped (unchanged): ${skippedUnchanged}`);
 }
 
 async function indexV2Locations(force: boolean) {
@@ -164,8 +167,8 @@ async function indexV2Locations(force: boolean) {
 		}
 		updated++;
 	}
-	console.log(`V2 geolocation: ${scanned} files scanned, ${withGps} with GPS, ${updated} updated`);
-	console.log("Only v2 metadata was indexed; migrate legacy entries first.");
+	logger.log(`V2 geolocation: ${scanned} files scanned, ${withGps} with GPS, ${updated} updated`);
+	logger.log("Only v2 metadata was indexed; migrate legacy entries first.");
 }
 
 function parseArgs(args) {

@@ -19,24 +19,27 @@ import {
 	readStoredSectionThumb,
 	thumbnailTargetWidth,
 } from "../lib/media/thumb-store.ts";
+import { Logger } from "../lib/system/logger.ts";
+
+const logger = new Logger("index-phash");
 
 async function main() {
 	const startedAt = Date.now();
 	const { collectionInput, force } = parseArgs(process.argv.slice(2));
 	if (!collectionInput) {
-		console.log("Usage: npm run index:phash -- <collection-name> [--force]");
+		logger.log("Usage: npm run index:phash -- <collection-name> [--force]");
 		return;
 	}
 
 	const section = getSectionById(config.sections, collectionInput);
 	invariant(section, `section not found: ${collectionInput}`);
 
-	console.log(`Resolved collection: ${section.name}`);
-	console.log(`Root path: ${section.path}`);
+	logger.log(`Resolved collection: ${section.name}`);
+	logger.log(`Root path: ${section.path}`);
 	if (section.thumbPath) {
-		console.log(`Thumbnail path: ${section.thumbPath}`);
+		logger.log(`Thumbnail path: ${section.thumbPath}`);
 	} else {
-		console.log("Thumbnail path: Kvrocks");
+		logger.log("Thumbnail path: Kvrocks");
 	}
 
 	const scanStats = { directories: 0, files: 0 };
@@ -72,7 +75,7 @@ async function main() {
 			}
 			if (existingPhash && !force) {
 				counters.filesWithExistingPhash += 1;
-				console.log(`skip ${progressLabel} ${filePath.join("/")} (already has phash ${existingPhash})`);
+				logger.log(`skip ${progressLabel} ${filePath.join("/")} (already has phash ${existingPhash})`);
 				return;
 			}
 
@@ -80,14 +83,14 @@ async function main() {
 			const thumb = await readStoredSectionThumb(section, filePath, variant);
 			if (!thumb?.buffer?.length) {
 				counters.filesWithoutThumb += 1;
-				console.log(`skip ${progressLabel} ${filePath.join("/")} (no stored thumbnail)`);
+				logger.log(`skip ${progressLabel} ${filePath.join("/")} (no stored thumbnail)`);
 				return;
 			}
 
 			const phash = await buildPerceptualHashFromBuffer(thumb.buffer);
 			if (!phash) {
 				counters.filesWithUnreadableThumb += 1;
-				console.log(
+				logger.log(
 					`skip ${progressLabel} ${filePath.join("/")} (failed to read ${thumb.source} thumbnail)`,
 				);
 				return;
@@ -95,7 +98,7 @@ async function main() {
 
 			if (existingPhash === phash) {
 				counters.skippedUnchanged += 1;
-				console.log(`skip ${progressLabel} ${filePath.join("/")} (${thumb.source} phash unchanged)`);
+				logger.log(`skip ${progressLabel} ${filePath.join("/")} (${thumb.source} phash unchanged)`);
 				return;
 			}
 
@@ -115,7 +118,7 @@ async function main() {
 				};
 			});
 			counters.filesUpdated += 1;
-			console.log(`update ${progressLabel} ${filePath.join("/")} (${thumb.source}) -> ${phash}`);
+			logger.log(`update ${progressLabel} ${filePath.join("/")} (${thumb.source}) -> ${phash}`);
 		} catch (error) {
 			counters.failed += 1;
 			const message = error instanceof Error ? error.message : String(error);
@@ -123,19 +126,19 @@ async function main() {
 		}
 	});
 
-	console.log("pHash indexing complete:");
-	console.log(`  directories scanned: ${scanStats.directories}`);
-	console.log(`  files scanned: ${scanStats.files}`);
-	console.log(`  media files scanned: ${counters.mediaFiles}`);
-	console.log(`  files already containing phash: ${counters.filesWithExistingPhash}`);
-	console.log(`  files missing phash: ${counters.filesMissingPhash}`);
-	console.log(`  files without stored metadata: ${counters.filesWithoutStoredMeta}`);
-	console.log(`  files without stored thumbnail: ${counters.filesWithoutThumb}`);
-	console.log(`  files with unreadable thumbnail: ${counters.filesWithUnreadableThumb}`);
-	console.log(`  files updated: ${counters.filesUpdated}`);
-	console.log(`  skipped (unchanged): ${counters.skippedUnchanged}`);
-	console.log(`  failed: ${counters.failed}`);
-	console.log(`  duration: ${formatDuration(Date.now() - startedAt)}`);
+	logger.log("pHash indexing complete:");
+	logger.log(`  directories scanned: ${scanStats.directories}`);
+	logger.log(`  files scanned: ${scanStats.files}`);
+	logger.log(`  media files scanned: ${counters.mediaFiles}`);
+	logger.log(`  files already containing phash: ${counters.filesWithExistingPhash}`);
+	logger.log(`  files missing phash: ${counters.filesMissingPhash}`);
+	logger.log(`  files without stored metadata: ${counters.filesWithoutStoredMeta}`);
+	logger.log(`  files without stored thumbnail: ${counters.filesWithoutThumb}`);
+	logger.log(`  files with unreadable thumbnail: ${counters.filesWithUnreadableThumb}`);
+	logger.log(`  files updated: ${counters.filesUpdated}`);
+	logger.log(`  skipped (unchanged): ${counters.skippedUnchanged}`);
+	logger.log(`  failed: ${counters.failed}`);
+	logger.log(`  duration: ${formatDuration(Date.now() - startedAt)}`);
 }
 
 function parseArgs(args: string[]) {
@@ -152,7 +155,7 @@ async function scanCollectionFiles(section, rootSegments, scanStats, onFile) {
 	const boundedEntries = applySectionBounds(entries, section, rootSegments);
 	const displayPath = rootSegments.length > 0 ? rootSegments.join("/") : ".";
 	scanStats.directories += 1;
-	console.log(`scan [dir ${scanStats.directories}] ${displayPath} (${boundedEntries.length} entries)`);
+	logger.log(`scan [dir ${scanStats.directories}] ${displayPath} (${boundedEntries.length} entries)`);
 
 	for (const entry of boundedEntries) {
 		const nextPath = [...rootSegments, entry.name];
@@ -163,7 +166,7 @@ async function scanCollectionFiles(section, rootSegments, scanStats, onFile) {
 		if (entry.isFile()) {
 			scanStats.files += 1;
 			if (scanStats.files % 250 === 0) {
-				console.log(`scan progress: discovered ${scanStats.files} files so far`);
+				logger.log(`scan progress: discovered ${scanStats.files} files so far`);
 			}
 			await onFile(nextPath, scanStats.files);
 		}

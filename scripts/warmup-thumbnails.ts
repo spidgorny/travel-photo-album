@@ -41,6 +41,9 @@ import {
 	isVideoPath,
 	thumbnailTargetWidth,
 } from "../lib/media/thumb-store.ts";
+import { Logger } from "../lib/system/logger.ts";
+
+const logger = new Logger("warmup-thumbnails");
 
 const ANSI_RED = "\u001b[31m";
 const ANSI_RESET = "\u001b[0m";
@@ -58,7 +61,7 @@ function printLine(message: string) {
 		process.stdout.write("\n");
 		lastLineWasInline = false;
 	}
-	console.log(message);
+	logger.log(message);
 }
 
 function printError(message: string) {
@@ -72,7 +75,7 @@ function printError(message: string) {
 
 function printInline(message: string) {
 	if (!isTTY) {
-		console.log(message);
+		logger.log(message);
 		return;
 	}
 	const maxWidth = (process.stdout.columns || 120) - 1;
@@ -85,7 +88,7 @@ async function main() {
 	const startedAt = Date.now();
 	const { collectionInput, force, forceRotated } = parseArgs(process.argv.slice(2));
 	if (!collectionInput) {
-		console.log(
+		logger.log(
 			"Usage: npm run warmup:thumbs -- <collection-name> [--force] [--force-rotated]",
 		);
 		return;
@@ -93,21 +96,21 @@ async function main() {
 	const section = getSectionById(config.sections, collectionInput);
 	invariant(section, `section not found: ${collectionInput}`);
 	const sectionId = getSectionIndex(config.sections, section);
-	console.log(`Resolved collection: ${section.name}`);
-	console.log(`Root path: ${section.path}`);
+	logger.log(`Resolved collection: ${section.name}`);
+	logger.log(`Root path: ${section.path}`);
 	if (section.thumbPath) {
-		console.log(`Thumbnail path: ${section.thumbPath}`);
+		logger.log(`Thumbnail path: ${section.thumbPath}`);
 	} else {
-		console.log("Thumbnail path: generated from source files / KV store");
+		logger.log("Thumbnail path: generated from source files / KV store");
 	}
-	console.log("Validating BullMQ connection...");
+	logger.log("Validating BullMQ connection...");
 	await validateThumbQueueConnection();
 	if (isDescriptionQueueConfigured()) {
 		await validateDescriptionQueueConnection();
 	}
-	console.log("BullMQ connection OK.");
+	logger.log("BullMQ connection OK.");
 	reporter = await createProcessReporter("warmup", section.name);
-	console.log("Scanning folders recursively...");
+	logger.log("Scanning folders recursively...");
 	const scanStats = { directories: 0, files: 0 };
 	let enqueued = 0;
 	let skipped = 0;

@@ -16,6 +16,9 @@ import {
 	resolveMediaJobName,
 } from "../lib/media/media-worker.ts";
 import { closeThumbKvClient } from "../lib/media/thumb-store.ts";
+import { Logger } from "../lib/system/logger.ts";
+
+const logger = new Logger("media-worker");
 
 const queue = new Queue(mediaQueueName, {
 	connection: getMediaQueueConnection(),
@@ -71,7 +74,7 @@ async function logQueueDepth() {
 	const queued = (counts.waiting ?? 0) + (counts.delayed ?? 0);
 	const currentTotal = processedThisRun + active + queued;
 	totalObserved = Math.max(totalObserved, currentTotal);
-	console.log("media_worker.queue_depth", {
+	logger.log("media_worker.queue_depth", {
 		"media_worker.result": "succeeded",
 		"queue.processed": processedThisRun,
 		"queue.active": active,
@@ -88,7 +91,7 @@ function formatJobFilePath(filePath) {
 }
 
 worker.on("ready", () => {
-	console.log("media_worker.start", {
+	logger.log("media_worker.start", {
 		"media_worker.result": "succeeded",
 		"queue.name": mediaQueueName,
 		"queue.prefix": mediaQueuePrefix,
@@ -101,7 +104,7 @@ worker.on("ready", () => {
 
 worker.on("completed", (job, result) => {
 	const filePath = formatJobFilePath(result?.filePath || job?.data?.filePath);
-	console.log("media_worker.job", {
+	logger.log("media_worker.job", {
 		"media_worker.result": "completed",
 		"job.id": job?.id ?? "",
 		"media.file_path": filePath,
@@ -133,7 +136,7 @@ async function shutdown(signal, exitCode = 0) {
 		return;
 	}
 	shuttingDown = true;
-	console.log("media_worker.shutdown", { "media_worker.result": "started", "process.signal": signal });
+	logger.log("media_worker.shutdown", { "media_worker.result": "started", "process.signal": signal });
 	await scanWorker.close().catch((error) => {
 		console.error("media_worker.shutdown", { "media_worker.result": "failed", "worker.name": "scan", "error.message": error.message });
 		exitCode = 1;
@@ -147,7 +150,7 @@ async function shutdown(signal, exitCode = 0) {
 		exitCode = 1;
 	});
 	await Promise.allSettled([closeThumbKvClient(), closeRedisClient()]);
-	console.log("media_worker.shutdown", {
+	logger.log("media_worker.shutdown", {
 		"media_worker.result": exitCode === 0 ? "completed" : "failed",
 	});
 	process.exit(exitCode);

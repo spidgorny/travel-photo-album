@@ -9,6 +9,9 @@ import { boundScanEntries, readScanDirectory } from "../lib/media/scan-path.ts";
 import { closeThumbKvClient, getThumbKvClient, isSupportedMediaPath, readStoredSectionThumb } from "../lib/media/thumb-store.ts";
 import { ensureVisualCollection, getVisualFingerprint, getVisualModelId, upsertVisualDocument, visualDocumentId, visualEmbedding } from "../lib/search/visual-search.ts";
 import type { ConfigSection } from "../lib/config/config.ts";
+import { Logger } from "../lib/system/logger.ts";
+
+const logger = new Logger("index-visual");
 
 async function* files(section: ConfigSection, folder: string[] = []): AsyncGenerator<string[]> {
 	const entries = boundScanEntries(await readScanDirectory(section, folder), section, folder);
@@ -75,9 +78,9 @@ async function main() {
 			throw new Error("SigLIP image and text embeddings do not match");
 		await upsertVisualDocument(model, section.name, relative, date, fingerprint, embedding.vector);
 		indexed++;
-		console.log(`Indexed ${relative} (${processed} processed)`);
+		logger.log(`Indexed ${relative} (${processed} processed)`);
 	}
-	console.log(JSON.stringify({ section: section.name, model, processed, indexed, unchanged, missing }));
+	logger.log(JSON.stringify({ section: section.name, model, processed, indexed, unchanged, missing }));
 }
 
 try {

@@ -13,6 +13,9 @@ import {
 	thumbnailTargetWidth,
 	thumbKvPrefix,
 } from "../lib/media/thumb-store.ts";
+import { Logger } from "../lib/system/logger.ts";
+
+const logger = new Logger("benchmark-kv-thumbs");
 
 const defaultVariant = `w${thumbnailTargetWidth}-jpeg`;
 
@@ -29,7 +32,7 @@ async function main() {
 	const candidates = await collectBenchmarkCandidates();
 	invariant(candidates.length > 0, "No indexed image files found in Kvrocks");
 
-	console.log(
+	logger.log(
 		`Loaded ${candidates.length} indexed image files from ${thumbKvPrefix}. Starting benchmark...`,
 	);
 
@@ -275,7 +278,7 @@ function toAnsiColor(
 }
 
 function printUsage() {
-	console.log(`Usage: npm run benchmark:thumbs -- [--width 80] [--delay-ms 0] [--limit 0] [--no-clear]
+	logger.log(`Usage: npm run benchmark:thumbs -- [--width 80] [--delay-ms 0] [--limit 0] [--no-clear]
 
 Randomly samples thumbnail blobs from Kvrocks, renders them with truecolor terminal blocks, and
 prints per-frame fetch/render timings so thumbnail-store performance is visible.

@@ -30,6 +30,9 @@ import {
 	thumbnailTargetWidth,
 	videoThumbnailFrameCount,
 } from "../lib/media/thumb-store.ts";
+import { Logger } from "../lib/system/logger.ts";
+
+const logger = new Logger("migrate-thumb-keys");
 
 const args = process.argv.slice(2);
 const dryRun = args.includes("--dry-run");
@@ -127,20 +130,20 @@ async function main() {
 	for (const section of sections) {
 		const sectionIndex = getSectionIndex(config.sections, section);
 		if (!section.path) {
-			console.log(`[${section.name}]: no resolved path, skipping`);
+			logger.log(`[${section.name}]: no resolved path, skipping`);
 			continue;
 		}
 		if (section.thumbPath) {
-			console.log(
+			logger.log(
 				`[${section.name}]: uses disk thumbPath, Kvrocks keys not applicable, skipping`,
 			);
 			continue;
 		}
 
-		console.log(`\n[${section.name}] → ${section.path}`);
+		logger.log(`\n[${section.name}] → ${section.path}`);
 
 		const files = await walkFiles(section.path);
-		console.log(`  Found ${files.length} media files`);
+		logger.log(`  Found ${files.length} media files`);
 
 		let copied = 0;
 		let skipped = 0;
@@ -186,7 +189,7 @@ async function main() {
 			}
 		}
 
-		console.log(
+		logger.log(
 			`  ${dryRun ? "[DRY RUN] Would copy" : "Copied"}: ${copied}, already migrated: ${skipped}, no old key: ${missing}`,
 		);
 		totalCopied += copied;
@@ -194,12 +197,12 @@ async function main() {
 		totalMissing += missing;
 	}
 
-	console.log(`\nDone.`);
-	console.log(`  ${dryRun ? "Would copy" : "Copied"}: ${totalCopied}`);
-	console.log(`  Already migrated (skipped): ${totalSkipped}`);
-	console.log(`  No cached thumb (no old key): ${totalMissing}`);
+	logger.log(`\nDone.`);
+	logger.log(`  ${dryRun ? "Would copy" : "Copied"}: ${totalCopied}`);
+	logger.log(`  Already migrated (skipped): ${totalSkipped}`);
+	logger.log(`  No cached thumb (no old key): ${totalMissing}`);
 	if (deleteOld && !dryRun) {
-		console.log(`  Old keys deleted: ${totalDeleted}`);
+		logger.log(`  Old keys deleted: ${totalDeleted}`);
 	}
 
 	await client.quit().catch(() => {});

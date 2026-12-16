@@ -15,6 +15,9 @@ import {
 	readStoredMetaDirectory,
 } from "../lib/media/file-meta.ts";
 import { isHiddenPathSegment, joinSectionPath } from "../lib/media/files.ts";
+import { Logger } from "../lib/system/logger.ts";
+
+const logger = new Logger("list-descriptions");
 
 async function main() {
 	const { collectionInput } = parseArgs(process.argv.slice(2));
@@ -28,7 +31,7 @@ async function main() {
 			console.warn(`skip [${sectionId}] ${section?.name ?? "unknown"} (missing section.path)`);
 			continue;
 		}
-		console.log(`# [${sectionId}] ${section.name}`);
+		logger.log(`# [${sectionId}] ${section.name}`);
 		const scanStats = { directories: 0, files: 0 };
 		await scanCollectionFiles(section, [], scanStats, async (filePath) => {
 			if (isVideoPath(filePath)) {
@@ -39,14 +42,14 @@ async function main() {
 				return;
 			}
 			matched += 1;
-			console.log(`${filePath.join("/")} :: ${description}`);
+			logger.log(`${filePath.join("/")} :: ${description}`);
 		});
-		console.log(
+		logger.log(
 			`section complete: scanned ${scanStats.files} files in ${scanStats.directories} directories`,
 		);
 	}
 
-	console.log(`Found ${matched} file description${matched === 1 ? "" : "s"}.`);
+	logger.log(`Found ${matched} file description${matched === 1 ? "" : "s"}.`);
 }
 
 function parseArgs(args: string[]) {
@@ -90,7 +93,7 @@ async function scanCollectionFiles(section, rootSegments, scanStats, onFile) {
 	const boundedEntries = applySectionBounds(entries, section, rootSegments);
 	const displayPath = rootSegments.length > 0 ? rootSegments.join("/") : ".";
 	scanStats.directories += 1;
-	console.log(`scan [dir ${scanStats.directories}] ${displayPath} (${boundedEntries.length} entries)`);
+	logger.log(`scan [dir ${scanStats.directories}] ${displayPath} (${boundedEntries.length} entries)`);
 
 	for (const entry of boundedEntries) {
 		const nextPath = [...rootSegments, entry.name];
@@ -101,7 +104,7 @@ async function scanCollectionFiles(section, rootSegments, scanStats, onFile) {
 		if (entry.isFile()) {
 			scanStats.files += 1;
 			if (scanStats.files % 250 === 0) {
-				console.log(`scan progress: discovered ${scanStats.files} files so far`);
+				logger.log(`scan progress: discovered ${scanStats.files} files so far`);
 			}
 			await onFile(nextPath);
 		}

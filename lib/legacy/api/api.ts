@@ -1,8 +1,11 @@
 // @ts-nocheck
 import formidable from "formidable";
+import { Logger } from "../../system/logger.ts";
+
+const logger = new Logger("api");
 
 function log(...vars) {
-	console.log(process.uptime().toFixed(2), ...vars);
+	logger.log(process.uptime().toFixed(2), ...vars);
 }
 
 export async function parseMultipart(req) {

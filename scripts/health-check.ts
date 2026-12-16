@@ -22,6 +22,9 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { createClient } from "redis";
 import axios from "axios";
+import { Logger } from "../lib/system/logger.ts";
+
+const logger = new Logger("health-check");
 
 // ─── Load config.json directly so this script doesn't crash if the module's
 //     relative-path resolution is wrong in a particular environment. ──────────
@@ -95,19 +98,19 @@ const YELLOW = "\x1b[33m";
 const RESET = "\x1b[0m";
 
 function ok(label: string, detail = "") {
-	console.log(`${GREEN}  ✓${RESET} ${label}${detail ? `  ${detail}` : ""}`);
+	logger.log(`${GREEN}  ✓${RESET} ${label}${detail ? `  ${detail}` : ""}`);
 }
 
 function fail(label: string, detail = "") {
-	console.log(`${RED}  ✗${RESET} ${label}${detail ? `  ${detail}` : ""}`);
+	logger.log(`${RED}  ✗${RESET} ${label}${detail ? `  ${detail}` : ""}`);
 }
 
 function warn(label: string, detail = "") {
-	console.log(`${YELLOW}  !${RESET} ${label}${detail ? `  ${detail}` : ""}`);
+	logger.log(`${YELLOW}  !${RESET} ${label}${detail ? `  ${detail}` : ""}`);
 }
 
 function header(title: string) {
-	console.log(`\n${YELLOW}▶${RESET} ${title}`);
+	logger.log(`\n${YELLOW}▶${RESET} ${title}`);
 }
 
 // ─── Redis / Kvrocks probe ────────────────────────────────────────────────────
@@ -328,7 +331,7 @@ async function probeOllama(): Promise<void> {
 // ─── Main ────────────────────────────────────────────────────────────────────
 
 async function main() {
-	console.log("\ntravel-photo-album health check\n" + "=".repeat(40));
+	logger.log("\ntravel-photo-album health check\n" + "=".repeat(40));
 
 	const results: boolean[] = [];
 
@@ -384,13 +387,13 @@ async function main() {
 	await probeOllama();
 
 	// ─── Summary ───────────────────────────────────────────────────────────────
-	console.log("\n" + "=".repeat(40));
+	logger.log("\n" + "=".repeat(40));
 	const failures = results.filter((r) => !r).length;
 	if (failures === 0) {
-		console.log(`${GREEN}All required checks passed.${RESET}\n`);
+		logger.log(`${GREEN}All required checks passed.${RESET}\n`);
 		process.exitCode = 0;
 	} else {
-		console.log(`${RED}${failures} check(s) failed.${RESET}\n`);
+		logger.log(`${RED}${failures} check(s) failed.${RESET}\n`);
 		process.exitCode = 1;
 	}
 }
