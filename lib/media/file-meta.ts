@@ -7,7 +7,7 @@ import sharp from "sharp";
 import { getNearestCity } from "offline-geocode-city";
 import invariant from "tiny-invariant";
 import type { ConfigSection } from "../config/config.ts";
-import { formatDayKey, getFileDate, joinSectionPath, parseDayKey } from "../media/files.ts";
+import { formatDayKey, getFileDate, joinContainedSectionPath, joinSectionPath, parseDayKey } from "../media/files.ts";
 import { getThumbKvClient, thumbKvPrefix } from "../media/thumb-store.ts";
 import {
 	getLegacyMetadataDirectoryKeys,
@@ -17,7 +17,7 @@ import {
 	listV2MetadataFilePaths,
 	readKvMetadataDirectory,
 	readKvMetadataFile,
-	writeKvMetadataFile,
+	updateKvMetadataFile,
 } from "./metadata-dao.ts";
 import type {
 	FileGpsCoordinates,
@@ -34,20 +34,25 @@ const phashSize = 8;
 const phashSampleSize = 32;
 
 const locationCache = new Map<string, FileLocationLabel | null>();
-let exifrModulePromise: Promise<typeof import("exifr")> | null = null;
+let exifrModulePromise: Promise<typeof import("exifr").default> | null = null;
 
 export function getMetaFilePath(section: ConfigSection, filePath: string[]): string {
 	const metaRoot = section.thumbPath;
 	invariant(metaRoot, "section.path");
-	const metaDir = path.dirname(joinSectionPath(metaRoot, filePath));
-	return path.join(metaDir, "meta.json");
+	joinSectionPath(metaRoot, filePath);
+	return joinContainedSectionPath(metaRoot, [...filePath.slice(0, -1), "meta.json"]);
 }
 
 export function readDirectoryMetaFile(metaFile: string): DirectoryMetaData {
 	try {
-		return JSON.parse(fs.readFileSync(metaFile, "utf8")) as DirectoryMetaData;
-	} catch {
-		return {};
+		const value: unknown = JSON.parse(fs.readFileSync(metaFile, "utf8"));
+		if (!value || typeof value !== "object" || Array.isArray(value)) {
+			throw new Error(`Invalid metadata directory: ${metaFile}`);
+		}
+		return value as DirectoryMetaData;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+		throw error;
 	}
 }
 
@@ -125,29 +130,55 @@ export async function writeStoredMetaForFile(
 	filePath: string[],
 	metaEntry: StoredDirectoryMetaEntry,
 ) {
+	const { metaFile, baseName } = await updateStoredMetaForFile(section, filePath, () => metaEntry);
+	return { metaFile, baseName };
+}
+
+export async function updateStoredMetaForFile(
+	section: ConfigSection,
+	filePath: string[],
+	update: (current: StoredDirectoryMetaEntry | null) => StoredDirectoryMetaEntry,
+) {
 	const baseName = path.basename(filePath.join("/"));
 
 	if (section.thumbPath) {
 		const metaFile = getMetaFilePath(section, filePath);
-		fs.mkdirSync(path.dirname(metaFile), { recursive: true });
-		let metaData: DirectoryMetaData = {};
-		try {
-			metaData = JSON.parse(fs.readFileSync(metaFile, "utf8")) as DirectoryMetaData;
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		await fs.promises.mkdir(path.dirname(metaFile), { recursive: true });
+		const lockPath = `${metaFile}.lock`;
+		const deadline = Date.now() + 10_000;
+		for (;;) {
+			try {
+				await fs.promises.mkdir(lockPath);
+				break;
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+				if (Date.now() >= deadline) throw new Error(`Metadata lock timed out: ${metaFile}`);
+				await new Promise((resolve) => setTimeout(resolve, 25));
+			}
 		}
-		metaData[baseName] = stripStoredFaceFields(metaEntry);
-		fs.writeFileSync(metaFile, JSON.stringify(metaData, null, 2));
-		return { metaFile, baseName };
+		const temporaryFile = `${metaFile}.${crypto.randomUUID()}.tmp`;
+		try {
+			const metadata = readDirectoryMetaFile(metaFile);
+			const entry = stripStoredFaceFields(update(metadata[baseName] ?? null));
+			metadata[baseName] = entry;
+			await fs.promises.writeFile(temporaryFile, JSON.stringify(metadata, null, 2), { flag: "wx" });
+			await fs.promises.rename(temporaryFile, metaFile);
+			return { metaFile, baseName, entry };
+		} finally {
+			await fs.promises.rm(temporaryFile, { force: true });
+			await fs.promises.rmdir(lockPath);
+		}
 	}
 
 	const client = await getThumbKvClient();
 	invariant(client, "thumb KV is required to store metadata for sections without thumbPath");
-	const metaFile = await writeKvMetadataFile(section, filePath, stripStoredFaceFields(metaEntry));
+	const { key: metaFile, entry } = await updateKvMetadataFile(section, filePath, (current) =>
+		stripStoredFaceFields(update(current)),
+	);
 	for (const registryKey of getSearchRegistryKeys(section)) {
 		await client.sAdd(registryKey, filePath.join("/"));
 	}
-	return { metaFile, baseName };
+	return { metaFile, baseName, entry };
 }
 
 export async function readStoredFaceDataForFile(
@@ -435,18 +466,16 @@ export async function updateStoredDescriptionForFile(
 	filePath: string[],
 	description: string | null | undefined,
 ) {
-	const existingMeta = (await readStoredMetaForFile(section, filePath)) ?? { COMPUTED: {} };
 	const normalizedDescription = normalizeStoredDescription(description);
-	const nextMeta: StoredDirectoryMetaEntry = {
-		...existingMeta,
-		COMPUTED: existingMeta.COMPUTED ?? {},
-	};
-	if (normalizedDescription) {
-		nextMeta.description = normalizedDescription;
-	} else {
-		delete nextMeta.description;
-	}
-	return writeStoredMetaForFile(section, filePath, nextMeta);
+	return updateStoredMetaForFile(section, filePath, (current) => {
+		const nextMeta: StoredDirectoryMetaEntry = {
+			...(current ?? {}),
+			COMPUTED: current?.COMPUTED ?? {},
+		};
+		if (normalizedDescription) nextMeta.description = normalizedDescription;
+		else delete nextMeta.description;
+		return nextMeta;
+	});
 }
 
 export async function buildImageMetaData(
@@ -465,7 +494,7 @@ export async function buildImageMetaData(
 	} = {},
 ): Promise<ThumbImageMetaData> {
 	invariant(section.path, "section.path");
-	const fullPath = joinSectionPath(section.path, filePath);
+	const fullPath = joinContainedSectionPath(section.path, filePath);
 	const sourceInput = options.sourceBuffer ?? fullPath;
 	const dimensions = await getImageDimensions(sourceInput);
 	const gps = await extractGpsCoordinates(sourceInput);
@@ -547,7 +576,7 @@ export async function hasExifOrientationTransform(
 	filePath: string[],
 ): Promise<boolean> {
 	invariant(section.path, "section.path");
-	const fullPath = joinSectionPath(section.path, filePath);
+	const fullPath = joinContainedSectionPath(section.path, filePath);
 	try {
 		const metadata = await sharp(fullPath).metadata();
 		return (metadata.orientation ?? 1) > 1;
@@ -588,7 +617,7 @@ export function buildBasicFileMetaData(
 	filePath: string[],
 ): ThumbImageMetaData {
 	invariant(section.path, "section.path");
-	const fullPath = joinSectionPath(section.path, filePath);
+	const fullPath = joinContainedSectionPath(section.path, filePath);
 	return {
 		FileName: path.basename(fullPath),
 		MimeType: mime.lookup(fullPath),
@@ -614,14 +643,18 @@ async function extractGpsCoordinates(input: string | Buffer): Promise<FileGpsCoo
 			return null;
 		}
 		return { latitude, longitude };
-	} catch {
+	} catch (error) {
+		console.warn("metadata.gps_extract", {
+			"metadata.result": "failed",
+			"error.message": error instanceof Error ? error.message : String(error),
+		});
 		return null;
 	}
 }
 
 async function getExifr() {
 	if (!exifrModulePromise) {
-		exifrModulePromise = import("exifr");
+		exifrModulePromise = import("exifr").then((module) => module.default ?? module);
 	}
 	return exifrModulePromise;
 }

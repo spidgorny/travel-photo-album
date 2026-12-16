@@ -25,6 +25,7 @@ import {
 import {
 	getSectionById,
 	getSectionIndex,
+	isSafePathSegments,
 	jsonError,
 } from "../../../../lib/api/api-route";
 interface RouteContext {
@@ -40,6 +41,8 @@ export async function GET(_request: Request, { params }: RouteContext) {
 		const frameIndex = normalizeFrameIndex(requestUrl.searchParams.get("frame"));
 		const { path: pathSegments = [] } = await params;
 		const [sectionId, ...filePath] = pathSegments;
+		if (!filePath.length || !isSafePathSegments(filePath))
+			return Response.json({ status: "error", message: "Invalid media path" }, { status: 400 });
 		const sections = getConfig().sections;
 		const section = getSectionById(sections, sectionId);
 		invariant(section, "section");

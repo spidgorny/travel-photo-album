@@ -16,7 +16,11 @@ function warnThumbQueue(message: string, error: Error | null = null) {
 		return;
 	}
 	thumbQueueWarningWasShown = true;
-	console.warn("thumb-queue", message, error?.message ?? "");
+	console.warn("thumbnail_queue.connection", {
+		"thumbnail_queue.result": "failed",
+		"thumbnail_queue.reason": message,
+		"error.message": error?.message ?? "",
+	});
 }
 
 export function createThumbQueueConnection() {

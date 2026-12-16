@@ -2,14 +2,14 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { Dirent } from "node:fs";
 import type { ConfigSection } from "../config/config.ts";
-import { isHiddenPathSegment, joinSectionPath } from "./files.ts";
+import { isHiddenPathSegment, joinContainedSectionPath } from "./files.ts";
 
 export async function readScanDirectory(
 	section: ConfigSection,
 	segments: string[],
 ) {
 	if (!section.path) throw new Error("Collection path is not configured");
-	const entries = await fs.readdir(joinSectionPath(section.path, segments), {
+	const entries = await fs.readdir(joinContainedSectionPath(section.path, segments), {
 		withFileTypes: true,
 	});
 	return entries

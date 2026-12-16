@@ -11,7 +11,7 @@ export type DirectoryMetadata = Record<string, StoredDirectoryMetaEntry>;
 const v2Prefix = `${thumbKvPrefix}:file-meta:v2`;
 
 export function getMetadataVersion(): "1" | "2" {
-	const version = process.env.KV_METADATA_VERSION?.trim() || "1";
+	const version = process.env.KV_METADATA_VERSION?.trim() || "2";
 	if (version !== "1" && version !== "2") {
 		throw new Error("KV_METADATA_VERSION must be 1 or 2");
 	}
@@ -201,6 +201,18 @@ local fileKind = redis.call("TYPE", KEYS[1]).ok
 if fileKind ~= "none" and fileKind ~= "string" then
 	return redis.error_reply("Metadata file has an invalid type")
 end
+local current = redis.call("GET", KEYS[1])
+if (ARGV[4] == "0" and current) or (ARGV[4] == "1" and current ~= ARGV[5]) then
+	return 0
+end
+for i = 4, #KEYS do
+	local actual = redis.call("GET", KEYS[i])
+	local present = ARGV[6 + (i - 4) * 2]
+	local expected = ARGV[7 + (i - 4) * 2]
+	if (present == "0" and actual) or (present == "1" and actual ~= expected) then
+		return 0
+	end
+end
 for i = 2, 3 do
 	local kind = redis.call("TYPE", KEYS[i]).ok
 	if kind ~= "none" and kind ~= "set" then
@@ -218,6 +230,14 @@ export async function writeKvMetadataFile(
 	filePath: string[],
 	entry: StoredDirectoryMetaEntry,
 ): Promise<string> {
+	return (await updateKvMetadataFile(section, filePath, () => entry)).key;
+}
+
+export async function updateKvMetadataFile(
+	section: ConfigSection,
+	filePath: string[],
+	update: (current: StoredDirectoryMetaEntry | null) => StoredDirectoryMetaEntry,
+): Promise<{ key: string; entry: StoredDirectoryMetaEntry }> {
 	const client = await clientOrThrow();
 	const name = filePath.at(-1);
 	if (!name) throw new Error("Metadata file path is empty");
@@ -229,6 +249,7 @@ export async function writeKvMetadataFile(
 			for (const raw of [...previous].reverse()) {
 				if (raw !== null) Object.assign(metadata, parseDirectory(raw));
 			}
+			const entry = update(metadata[name] ?? null);
 			metadata[name] = entry;
 			if (
 				await compareAndSetMetaBlobs(
@@ -238,21 +259,43 @@ export async function writeKvMetadataFile(
 					JSON.stringify(metadata),
 				)
 			) {
-				return keys[0];
+				return { key: keys[0], entry };
 			}
 		}
 		throw new Error("Metadata update conflicted repeatedly; retry the job");
 	}
 	const key = getV2MetadataFileKey(section, filePath);
-	await client.eval(writeScript, {
-		keys: [
-			key,
-			getV2MetadataDirectoryKey(section, filePath),
-			getV2MetadataRegistryKey(section),
-		],
-		arguments: [JSON.stringify(entry), name, filePath.join("/")],
-	});
-	return key;
+	for (let attempt = 0; attempt < 100; attempt++) {
+		const previous: string | null = await client.get(key);
+		const fallbackKeys = previous === null
+			? [getV2MigrationMarkerKey(section, filePath), ...getLegacyMetadataDirectoryKeys(section, filePath)]
+			: [];
+		const fallback: (string | null)[] = fallbackKeys.length ? await client.mGet(fallbackKeys) : [];
+		let current: StoredDirectoryMetaEntry | null = previous === null ? null : parseEntry(previous);
+		if (previous === null && fallback[0] === null) {
+			const metadata: DirectoryMetadata = Object.create(null);
+			for (const raw of fallback.slice(1).reverse()) {
+				if (raw !== null) Object.assign(metadata, parseDirectory(raw));
+			}
+			current = metadata[name] ?? null;
+		}
+		const entry = update(current);
+		const result = await client.eval(writeScript, {
+			keys: [
+				key,
+				getV2MetadataDirectoryKey(section, filePath),
+				getV2MetadataRegistryKey(section),
+				...fallbackKeys,
+			],
+			arguments: [
+				JSON.stringify(entry), name, filePath.join("/"),
+				previous === null ? "0" : "1", previous ?? "",
+				...fallback.flatMap((raw) => raw === null ? ["0", ""] : ["1", raw]),
+			],
+		});
+		if (Number(result) === 1) return { key, entry };
+	}
+	throw new Error("Metadata update conflicted repeatedly; retry the job");
 }
 
 export async function listV2MetadataFilePaths(

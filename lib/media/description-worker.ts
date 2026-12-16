@@ -7,7 +7,7 @@ import {
 	getStoredMetaDate,
 	normalizeStoredDescription,
 	readStoredMetaForFile,
-	writeStoredMetaForFile,
+	updateStoredMetaForFile,
 } from "../media/file-meta.ts";
 import { isAutoDescriptionEnabled, maybeGenerateImageDescription } from "../media/image-description.ts";
 import { hasHiddenPathSegment, joinSectionPath } from "../media/files.ts";
@@ -112,12 +112,17 @@ async function warmImageDescription(payload) {
 	if (!generatedDescription) {
 		throw new Error("Ollama returned an empty description");
 	}
-	const nextMeta = {
-		...metaData,
-		date: getStoredMetaDate(joinSectionPath(section.path, filePath), metaData),
-		description: generatedDescription,
-	};
-	await writeStoredMetaForFile(section, filePath, nextMeta);
+	const { entry: nextMeta } = await updateStoredMetaForFile(section, filePath, (current) => {
+		if (normalizeStoredDescription(current?.description) !== normalizeStoredDescription(existingMeta?.description)) {
+			throw new Error("Description changed during generation; retry the job");
+		}
+		return {
+			...metaData,
+			...(current ?? {}),
+			date: getStoredMetaDate(joinSectionPath(section.path, filePath), current ?? metaData),
+			description: generatedDescription,
+		};
+	});
 	try {
 		await upsertSearchEntryFromStoredMeta(
 			{ ...section, id: sectionId },
@@ -125,9 +130,10 @@ async function warmImageDescription(payload) {
 			nextMeta,
 		);
 	} catch (error) {
-		console.warn("Non-fatal description worker search index update failed", {
-			filePath: filePath.join("/"),
-			error,
+		console.warn("description_worker.search_update", {
+			"description_worker.result": "failed",
+			"media.file_path": filePath.join("/"),
+			"error.message": error instanceof Error ? error.message : String(error),
 		});
 	}
 	return {

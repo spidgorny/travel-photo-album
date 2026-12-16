@@ -36,7 +36,7 @@ test("description jobs fail rather than succeeding without a caption", async (t)
 		thumbPath: path.join(root, "thumbs"),
 	};
 	const filePath = ["photo.jpg"];
-	const { writeStoredMetaForFile, readStoredMetaForFile } =
+	const { writeStoredMetaForFile, readStoredMetaForFile, updateStoredDescriptionForFile } =
 		await import("../lib/media/file-meta.ts");
 	const { processDescriptionJob, descriptionWorkerJobNames } =
 		await import("../lib/media/description-worker.ts");
@@ -105,6 +105,15 @@ test("description jobs fail rather than succeeding without a caption", async (t)
 			(await readStoredMetaForFile(section, filePath))?.description,
 			undefined,
 		);
+		fetchMock.mock.mockImplementation(async () => {
+			await updateStoredDescriptionForFile(section, filePath, "Manual edit");
+			return new Response(JSON.stringify({ response: "Generated caption" }), { status: 200 });
+		});
+		await assert.rejects(
+			processDescriptionJob(descriptionWorkerJobNames.generateImageDescription, payload),
+			/Description changed during generation/,
+		);
+		assert.equal((await readStoredMetaForFile(section, filePath))?.description, "Manual edit");
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}

@@ -1,5 +1,6 @@
 // @ts-nocheck
 import path from "path";
+import fs from "node:fs";
 import readdir from "@jsdevtools/readdir-enhanced";
 import invariant from "tiny-invariant";
 import type { ConfigSection } from "../config/config.ts";
@@ -52,6 +53,35 @@ export function joinSectionPath(
 	return imagePath;
 }
 
+export function joinContainedSectionPath(sectionPath: string, filePath: string[] = []): string {
+	const result = joinSectionPath(sectionPath, filePath);
+	const root = joinSectionPath(sectionPath, []);
+	let resolvedRoot: string;
+	try {
+		resolvedRoot = fs.realpathSync(root);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return result;
+		throw error;
+	}
+	let current = resolvedRoot;
+	for (const segment of filePath) {
+		const candidate = path.join(current, segment);
+		let stat: fs.Stats;
+		try {
+			stat = fs.lstatSync(candidate);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") break;
+			throw error;
+		}
+		current = stat.isSymbolicLink() ? fs.realpathSync(candidate) : candidate;
+		const relative = path.relative(resolvedRoot, current);
+		if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+			throw new Error("Media path resolves outside the section");
+		}
+	}
+	return result;
+}
+
 export function isHiddenPathSegment(segment: string): boolean {
 	return typeof segment === "string" && segment.startsWith(".");
 }
@@ -67,6 +97,7 @@ export async function getFilteredFiles(
 	{ kvOnly = false } = {},
 ): Promise<FilteredFileEntry[] | null> {
 	invariant(section.path, 'section.path');
+	joinSectionPath(section.path, filePath);
 
 	// Try Kvrocks-backed folder listing first (stable across mounts/platforms).
 	const kvListing = await readStoredFolderListing(section, filePath);
@@ -78,8 +109,7 @@ export async function getFilteredFiles(
 		// Caller wants Kvrocks-only — don't touch the NAS.
 		return null;
 	} else {
-		const imagePath = joinSectionPath(section.path, filePath);
-		console.log("reading", imagePath);
+		const imagePath = joinContainedSectionPath(section.path, filePath);
 		files = await getFiles(imagePath);
 		// Lazily persist to Kvrocks so future reads don't need the filesystem.
 		const kvEntries = files.map((f) => ({
@@ -89,10 +119,14 @@ export async function getFilteredFiles(
 			mtime: f.stats?.mtime instanceof Date ? f.stats.mtime : null,
 		}));
 		storeFolderListing(section, filePath, kvEntries).catch((e) => {
-			console.warn("folder-store: lazy write failed:", e?.message ?? e);
+			console.warn("folder_listing.lazy_write", {
+				"folder_listing.result": "failed",
+				"error.message": e instanceof Error ? e.message : String(e),
+			});
 		});
 	}
 
+	files.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: "base" }));
 	if (!filePath.length && section.from) {
 		const iFrom = files.findIndex((x) => path.basename(x.path) === section.from);
 		if (iFrom >= 0) {

@@ -122,9 +122,11 @@ export async function inspectCachedFileEntries(
 				entries = JSON.parse(raw);
 			} catch (error) {
 				if (!(error instanceof SyntaxError)) throw error;
-				console.warn("Invalid cached folder listing", {
-					section: section.name,
-					folder,
+				console.warn("storage.folder_listing", {
+					"storage.result": "failed",
+					"storage.reason": "invalid_json",
+					"section.name": section.name,
+					"folder.path": folder,
 				});
 				missingListings++;
 				continue;
@@ -140,9 +142,11 @@ export async function inspectCachedFileEntries(
 						typeof entry.isDir === "boolean",
 				)
 			) {
-				console.warn("Invalid cached folder listing", {
-					section: section.name,
-					folder,
+				console.warn("storage.folder_listing", {
+					"storage.result": "failed",
+					"storage.reason": "invalid_shape",
+					"section.name": section.name,
+					"folder.path": folder,
 				});
 				missingListings++;
 				continue;

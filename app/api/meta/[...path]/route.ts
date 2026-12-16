@@ -6,10 +6,11 @@ import { getConfig, type ConfigSection } from "../../../../lib/config/config";
 import {
 	getSectionById,
 	getSectionIndex,
+	isSafePathSegments,
 	jsonError,
 	toError,
 } from "../../../../lib/api/api-route";
-import { joinSectionPath } from "../../../../lib/media/files";
+import { joinContainedSectionPath } from "../../../../lib/media/files";
 import {
 	getStoredMetaDirectoryKeys,
 	buildBasicFileMetaData,
@@ -79,6 +80,8 @@ interface RouteContext {
 export async function GET(_request: Request, { params }: RouteContext) {
 	const { path: pathSegments = [] } = await params;
 	const [sectionInput, ...filePath] = pathSegments;
+	if (!filePath.length || !isSafePathSegments(filePath))
+		return NextResponse.json({ status: "error", message: "Invalid media path" }, { status: 400 });
 
 	try {
 		const sections = getConfig().sections;
@@ -132,6 +135,8 @@ export async function PATCH(request: Request, { params }: RouteContext) {
 	try {
 		const { path: pathSegments = [] } = await params;
 		const [sectionInput, ...filePath] = pathSegments;
+		if (!filePath.length || !isSafePathSegments(filePath))
+			return NextResponse.json({ status: "error", message: "Invalid media path" }, { status: 400 });
 		const section = getSectionById(getConfig().sections, sectionInput);
 		invariant(section, "section");
 
@@ -201,7 +206,7 @@ async function getVideoMeta(
 ): Promise<VideoMetaData> {
 	return new Promise((resolve, reject) => {
 		invariant(section.path, "section.path");
-		const fullPath = joinSectionPath(section.path, filePath);
+		const fullPath = joinContainedSectionPath(section.path, filePath);
 		FfmpegCommand.ffprobe(fullPath, async (error, data) => {
 			if (error) {
 				reject(error);

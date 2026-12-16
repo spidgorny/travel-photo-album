@@ -25,7 +25,11 @@ function warnRedis(message, error = null) {
 		return;
 	}
 	redisWarningWasShown = true;
-	console.warn("redis-folder-cache", message, error?.message ?? "");
+	console.warn("folder_cache.redis", {
+		"folder_cache.result": "failed",
+		"folder_cache.reason": message,
+		"error.message": error?.message ?? "",
+	});
 }
 
 function buildCacheKey(code, vars) {
@@ -164,14 +168,12 @@ export async function magicCache(code, slowCode, ...vars) {
 	const cacheKey = buildCacheKey(code, vars);
 	let value = myCache.get(cacheKey);
 	if (value !== null && value !== undefined) {
-		console.warn("magic-cache", "MEMORY HIT", cacheKey);
 		return value;
 	}
 
 	value = await getRedisValue(cacheKey);
 	if (value !== null && value !== undefined) {
 		setMemoryValue(cacheKey, value);
-		console.warn("magic-cache", "REDIS HIT", cacheKey);
 		return value;
 	}
 

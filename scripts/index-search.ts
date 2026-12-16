@@ -10,8 +10,21 @@ import {
 } from "../lib/search/search-index.ts";
 import { closeThumbKvClient } from "../lib/media/thumb-store.ts";
 import { closeRedisClient } from "../lib/system/cache.ts";
-import { closeScanQueue } from "../lib/media/scan-queue.ts";
-import { closeProcessRegistry, createProcessReporter } from "../lib/system/process-registry.ts";
+import { closeScanQueue, getScanQueue } from "../lib/media/scan-queue.ts";
+import { closeProcessRegistry, createProcessReporter, getProcessRegistryClient } from "../lib/system/process-registry.ts";
+import { acquireSearchRebuildLock } from "../lib/search/rebuild-request.ts";
+
+class SearchRebuildBusyError extends Error {}
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+	process.on(signal, () => {
+		console.warn("search_indexer.shutdown", {
+			"search_indexer.result": "waiting",
+			"search_indexer.reason": "finishing rebuild before shutdown",
+			"process.signal": signal,
+		});
+	});
+}
 
 const sections = (Array.isArray(config.sections) ? config.sections : []).map((section, index) => ({
 	...section,
@@ -20,11 +33,30 @@ const sections = (Array.isArray(config.sections) ? config.sections : []).map((se
 const requestedSections = getRequestedSections(sections, process.argv.slice(2));
 const startedAt = Date.now();
 let lastProgressLogAt = 0;
+const structuredLogs = process.env.SEARCH_INDEXER_STRUCTURED_LOGS === "1";
+function report(message: string, fields: Record<string, string | number | boolean | undefined> = {}) {
+	if (!structuredLogs) {
+		console.log(message);
+		return;
+	}
+	console.log("search_indexer.progress", {
+		"search_indexer.result": "succeeded",
+		...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)),
+	});
+}
 const reporter = await createProcessReporter("search-run", `${requestedSections.length} collection(s)`);
+let releaseLock: (() => Promise<void>) | null = null;
 
 try {
-console.log(
+const queue = getScanQueue();
+if (!queue) throw new Error("Search rebuild requires BullMQ Redis");
+releaseLock = await acquireSearchRebuildLock(await getProcessRegistryClient());
+if (!releaseLock) {
+	throw new SearchRebuildBusyError("Another search rebuild is running or its lock requires recovery");
+}
+report(
 	`Indexing search metadata into ${getSearchIndexPath()} for ${requestedSections.length} collection(s)`,
+	{ "search_indexer.phase": "start", "search_indexer.collections": requestedSections.length },
 );
 
 const totalEntries = await rebuildSearchIndex(requestedSections, {
@@ -34,16 +66,27 @@ const totalEntries = await rebuildSearchIndex(requestedSections, {
 const indexedEntryCount = await countSearchEntries();
 
 const elapsedSeconds = ((Date.now() - startedAt) / 1000).toFixed(1);
-console.log(
+report(
 	`Indexed ${indexedEntryCount} file row(s) in ${elapsedSeconds}s (${totalEntries} total entries in Typesense)`,
+	{ "search_indexer.phase": "completed", "search_indexer.file_count": indexedEntryCount, "search_indexer.total_entries": totalEntries },
 );
 await reporter.finish("completed", `Indexed ${indexedEntryCount} file rows in ${elapsedSeconds}s`);
 } catch (error) {
 	await reporter.finish("failed", error instanceof Error ? error.message : String(error));
-	throw error;
+	if (error instanceof SearchRebuildBusyError) {
+		if (structuredLogs) console.warn("search_indexer.lock", { "search_indexer.result": "waiting", "error.message": error.message });
+		else console.error(error.message);
+		process.exitCode = 75;
+	} else {
+		throw error;
+	}
 } finally {
-	await Promise.allSettled([closeThumbKvClient(), closeRedisClient(), closeScanQueue(), closeProcessRegistry()]);
-	closeSearchIndex();
+	try {
+		if (releaseLock) await releaseLock();
+	} finally {
+		await Promise.allSettled([closeThumbKvClient(), closeRedisClient(), closeScanQueue(), closeProcessRegistry()]);
+		closeSearchIndex();
+	}
 }
 
 function getRequestedSections(allSections: SearchSection[], args: string[]) {
@@ -95,36 +138,41 @@ function logIndexProgress(event: RebuildSearchIndexProgress) {
 
 	switch (event.phase) {
  		case "prepare":
- 			console.log(
- 				event.replaceAll
- 					? "Resetting Typesense collections before rebuild..."
- 					: "Updating requested collections in existing Typesense index...",
+			report(
+				event.replaceAll
+					? "Preparing a full Typesense index rebuild..."
+					: "Preparing an update of requested collections...",
+				{ "search_indexer.phase": event.phase, "search_indexer.replace_all": event.replaceAll },
  			);
  			break;
 		case "section-start":
-			console.log(
+			report(
 				`[${event.sectionId}] ${event.sectionName}: collecting stored metadata for indexing...`,
+				{ "search_indexer.phase": event.phase, "section.id": event.sectionId, "section.name": event.sectionName },
 			);
 			break;
 		case "section-scan":
-			console.log(
+			report(
 				`[${event.sectionId}] ${event.sectionName}: scanned ${
 					event.source === "thumb-meta"
 						? `${event.metaFilesScanned ?? 0} meta.json file(s)`
 						: `${event.filesScanned ?? 0} stored file record(s)`
 				}, collected ${event.entriesCollected ?? 0} entries / ${event.groupsCollected ?? 0} groups`,
+				{ "search_indexer.phase": event.phase, "section.id": event.sectionId, "section.name": event.sectionName, "search_indexer.entries": event.entriesCollected ?? 0, "search_indexer.groups": event.groupsCollected ?? 0 },
 			);
 			break;
 		case "section-import":
-			console.log(
+			report(
 				`[${event.sectionId}] ${event.sectionName}: imported ${event.documentsImported ?? 0}/${event.totalDocuments ?? 0} ${
 					event.source === "thumb-meta" ? "group" : "entry"
 				} document(s) (batch ${event.batchNumber ?? 0}/${event.batchCount ?? 0})`,
+				{ "search_indexer.phase": event.phase, "section.id": event.sectionId, "section.name": event.sectionName, "search_indexer.imported": event.documentsImported ?? 0, "search_indexer.total_documents": event.totalDocuments ?? 0 },
 			);
 			break;
 		case "section-complete":
-			console.log(
+			report(
 				`[${event.sectionId}] ${event.sectionName}: complete with ${event.entriesCollected ?? 0} entries and ${event.groupsCollected ?? 0} groups`,
+				{ "search_indexer.phase": event.phase, "section.id": event.sectionId, "section.name": event.sectionName, "search_indexer.entries": event.entriesCollected ?? 0, "search_indexer.groups": event.groupsCollected ?? 0 },
 			);
 			break;
 		default:

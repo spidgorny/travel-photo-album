@@ -13,6 +13,7 @@ import type {
 	UISection,
 } from "../_components/ui-types";
 import { ErrorState, Loading, getErrorMessage } from "../_components/widget/loading";
+import { SearchRebuildControl } from "./search-rebuild-control";
 
 const queueStateLabels: Array<keyof QueueCounts> = [
 	"waiting",
@@ -109,6 +110,7 @@ export function QueueDashboard({
 					contextLabel="Queue dashboard"
 					contextValue={contextValue}
 				/>
+				<SearchRebuildControl />
 				<ScanList />
 				<section className="min-w-0 rounded-[1.75rem] border border-white/10 bg-slate-950/45 p-4 shadow-xl shadow-black/20 backdrop-blur sm:p-5">
 					<div className="flex flex-col gap-4 border-b border-white/10 pb-4 lg:flex-row lg:items-end lg:justify-between">

@@ -23,7 +23,7 @@ const retentionSeconds = 7 * 24 * 60 * 60;
 const heartbeatSeconds = 30;
 let registryClient: Redis | null = null;
 
-async function getRegistryClient() {
+export async function getProcessRegistryClient() {
 	if (!thumbQueueUrl)
 		throw new Error("Process tracking requires a configured BullMQ Redis");
 	if (!registryClient || registryClient.status === "end") {
@@ -33,7 +33,10 @@ async function getRegistryClient() {
 			retryStrategy: () => null,
 		});
 		registryClient.on("error", (error) =>
-			console.error("process-registry: Redis error", error.message),
+			console.error("process_registry.connection", {
+				"process_registry.result": "failed",
+				"error.message": error.message,
+			}),
 		);
 	}
 	await registryClient.ping();
@@ -70,7 +73,7 @@ export async function createProcessReporter(
 	let heartbeatEnabled = true;
 
 	async function persist(snapshot: TrackedProcess, heartbeat: boolean) {
-		const client = await getRegistryClient();
+		const client = await getProcessRegistryClient();
 		const tx = client
 			.multi()
 			.set(
@@ -100,7 +103,10 @@ export async function createProcessReporter(
 					lastError = null;
 				} catch (error) {
 					lastError = error;
-					console.error("process-registry: update failed", error);
+					console.error("process_registry.update", {
+						"process_registry.result": "failed",
+						"error.message": error instanceof Error ? error.message : String(error),
+					});
 				}
 				persistedRevision = targetRevision;
 			}
@@ -154,7 +160,7 @@ export async function createProcessReporter(
 }
 
 export async function getTrackedProcesses(): Promise<TrackedProcess[]> {
-	const client = await getRegistryClient();
+	const client = await getProcessRegistryClient();
 	const ids = await client.zrevrange(`${prefix}:recent`, 0, 24);
 	if (!ids.length) return [];
 	const tx = client.multi();

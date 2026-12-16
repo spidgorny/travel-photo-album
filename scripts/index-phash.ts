@@ -9,7 +9,7 @@ import {
 	buildPerceptualHashFromBuffer,
 	normalizeStoredPhash,
 	readStoredMetaForFile,
-	writeStoredMetaForFile,
+	updateStoredMetaForFile,
 } from "../lib/media/file-meta.ts";
 import { isHiddenPathSegment, joinSectionPath } from "../lib/media/files.ts";
 import { getSectionById } from "../lib/api/api-route.ts";
@@ -104,7 +104,16 @@ async function main() {
 				COMPUTED: existingMeta?.COMPUTED ?? {},
 				phash,
 			};
-			await writeStoredMetaForFile(section, filePath, nextMeta);
+			await updateStoredMetaForFile(section, filePath, (current) => {
+				if (normalizeStoredPhash(current?.phash) !== existingPhash) {
+					throw new Error("pHash changed during indexing; retry the file");
+				}
+				return {
+					...(current ?? nextMeta),
+					COMPUTED: current?.COMPUTED ?? nextMeta.COMPUTED,
+					phash,
+				};
+			});
 			counters.filesUpdated += 1;
 			console.log(`update ${progressLabel} ${filePath.join("/")} (${thumb.source}) -> ${phash}`);
 		} catch (error) {

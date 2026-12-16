@@ -8,6 +8,7 @@
 		"dev": "tsx scripts/dev.ts",
 		"build": "next build",
 		"start": "next start",
+		"test": "node --import tsx --test test/*.test.ts test/*.test.tsx",
 		"lint": "eslint .",
 		"typecheck": "tsc --noEmit",
 		"docker:build": "docker build -t travel-photo-album -f docker/nextjs/Dockerfile .",

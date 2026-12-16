@@ -4,6 +4,7 @@ import { getConfig, type ConfigSection } from "../../../../lib/config/config";
 import {
 	getSectionById,
 	getSectionIndex,
+	isSafePathSegments,
 	jsonError,
 } from "../../../../lib/api/api-route";
 import {
@@ -65,6 +66,8 @@ export async function GET(request: Request, { params }: RouteContext) {
 	try {
 		const { slug = [] } = await params;
 		const [sectionInput, ...filePath] = slug;
+		if (!isSafePathSegments(filePath))
+			return NextResponse.json({ status: "error", message: "Invalid media path" }, { status: 400 });
 		const url = new URL(request.url);
 		const sections = getConfig().sections;
 		const section = getSectionById(sections, sectionInput ?? url.searchParams.get("section") ?? undefined);

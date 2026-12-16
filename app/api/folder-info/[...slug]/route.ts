@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getConfig } from "../../../../lib/config/config";
-import { getSectionById, getSectionIndex, jsonError } from "../../../../lib/api/api-route";
+import { getSectionById, getSectionIndex, isSafePathSegments, jsonError } from "../../../../lib/api/api-route";
 import { readStoredMetaForFile } from "../../../../lib/media/file-meta";
 import { getFilteredFiles } from "../../../../lib/media/files";
 import {
@@ -17,6 +17,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ slu
 		const resolvedParams = await params;
 		const { slug = [] } = resolvedParams;
 		const [sectionInput, ...filePath] = slug;
+		if (!isSafePathSegments(filePath))
+			return NextResponse.json({ status: "error", message: "Invalid media path" }, { status: 400 });
 		const sections = getConfig().sections;
 		const section = getSectionById(sections, sectionInput);
 		if (!section) {

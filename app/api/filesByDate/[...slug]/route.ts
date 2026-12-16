@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import invariant from "tiny-invariant";
 import { getConfig } from "../../../../lib/config/config";
-import { getSectionById, getSectionIndex } from "../../../../lib/api/api-route";
+import { getSectionById, getSectionIndex, isSafePathSegments } from "../../../../lib/api/api-route";
 import { isValidDate } from "../../../../lib/utils/date";
 import {
 	getStoredMetaDirectoryKey,
@@ -27,6 +27,8 @@ export async function GET(request: Request, { params }: RouteContext) {
 	try {
 		const { slug = [] } = await params;
 		const [sectionInput, ...filePathWithDate] = slug;
+		if (!isSafePathSegments(filePathWithDate))
+			return NextResponse.json({ status: "error", message: "Invalid media path" }, { status: 400 });
 		const url = new URL(request.url);
 		const dateInput = filePathWithDate.pop();
 		const sections = getConfig().sections;

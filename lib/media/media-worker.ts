@@ -1,6 +1,7 @@
 // @ts-nocheck
 import crypto from "crypto";
 import fs from "fs";
+import { isDeepStrictEqual } from "node:util";
 import FfmpegCommand from "fluent-ffmpeg";
 import { Queue } from "bullmq";
 import invariant from "tiny-invariant";
@@ -15,10 +16,10 @@ import {
 	getStoredMetaDate,
 	normalizeStoredDescription,
 	readStoredMetaForFile,
-	writeStoredMetaForFile,
+	updateStoredMetaForFile,
 	normalizeStoredPhash,
 } from "../media/file-meta.ts";
-import { hasHiddenPathSegment, joinSectionPath } from "../media/files.ts";
+import { hasHiddenPathSegment, joinContainedSectionPath, joinSectionPath } from "../media/files.ts";
 import { upsertSearchEntryFromStoredMeta } from "../search/search-index.ts";
 import {
 thumbJobActions,
@@ -41,6 +42,18 @@ const defaultWorkerConcurrency = 2;
 const defaultWorkerLockDurationMs = 10 * 60 * 1000;
 const legacyEnsureSectionThumbJobName = "ensure-section-thumb";
 const jobRetryDelayMs = 60 * 60 * 1000;
+
+async function storeGeneratedMetadata(section, filePath, incoming, baseline = null) {
+	return updateStoredMetaForFile(section, filePath, (current) => {
+		const merged = { ...(current ?? {}) };
+		for (const [key, value] of Object.entries(incoming)) {
+			const before = baseline?.[key];
+			const latest = current?.[key];
+			if (isDeepStrictEqual(before, latest)) merged[key] = value;
+		}
+		return merged;
+	});
+}
 
 export const mediaQueueName = thumbQueueName;
 export const mediaQueuePrefix = thumbQueuePrefix;
@@ -232,7 +245,11 @@ async function runBestEffortPipelineStep(steps, label, action) {
 			durationMs: Date.now() - startedAt,
 			detail: error instanceof Error ? error.message : String(error),
 		});
-		console.warn(`Non-fatal media worker step failed: ${label}`, error);
+		console.warn("media_worker.pipeline_step", {
+			"media_worker.result": "failed",
+			"media_worker.step": label,
+			"error.message": error instanceof Error ? error.message : String(error),
+		});
 		return null;
 	}
 }
@@ -269,7 +286,7 @@ let bufferPromise = null;
 return async function getImageSourceBuffer() {
 	if (!bufferPromise) {
 		invariant(section?.path, "section.path");
-		bufferPromise = fs.promises.readFile(joinSectionPath(section.path, filePath));
+		bufferPromise = fs.promises.readFile(joinContainedSectionPath(section.path, filePath));
 	}
 	return bufferPromise;
 };
@@ -310,14 +327,15 @@ const metaData = {
 	date: getStoredMetaDate(joinSectionPath(section.path, filePath), payload?.metaData ?? {}),
 };
 const storedMeta = await runPipelineStep(steps, "store image metadata", () =>
-	writeStoredMetaForFile(section, filePath, metaData),
+	storeGeneratedMetadata(section, filePath, metaData),
 );
 await runBestEffortPipelineStep(steps, "update search index", () =>
-	upsertSearchEntryFromStoredMeta({ ...section, id: sectionId }, filePath, metaData),
+	upsertSearchEntryFromStoredMeta({ ...section, id: sectionId }, filePath, storedMeta.entry),
 );
 return withPipeline({
 	action: mediaJobNames.getMetaForFile,
-	...storedMeta,
+	metaFile: storedMeta.metaFile,
+	baseName: storedMeta.baseName,
 }, steps);
 }
 
@@ -337,14 +355,15 @@ const metaData = {
 	date: getStoredMetaDate(joinSectionPath(section.path, filePath)),
 };
 const storedMeta = await runPipelineStep(steps, "store video metadata", () =>
-	writeStoredMetaForFile(section, filePath, metaData),
+	storeGeneratedMetadata(section, filePath, metaData),
 );
 await runBestEffortPipelineStep(steps, "update search index", () =>
-	upsertSearchEntryFromStoredMeta({ ...section, id: sectionId }, filePath, metaData),
+	upsertSearchEntryFromStoredMeta({ ...section, id: sectionId }, filePath, storedMeta.entry),
 );
 return withPipeline({
 action: mediaJobNames.storeMetaForVideo,
-...storedMeta,
+metaFile: storedMeta.metaFile,
+baseName: storedMeta.baseName,
 }, steps);
 }
 
@@ -415,11 +434,11 @@ async function warmSectionThumb(payload) {
 					),
 			}),
 		);
-		await runPipelineStep(steps, "store refreshed metadata", () =>
-			writeStoredMetaForFile(section, filePath, metaData),
+		const stored = await runPipelineStep(steps, "store refreshed metadata", () =>
+			storeGeneratedMetadata(section, filePath, metaData, storedMeta),
 		);
 		await runBestEffortPipelineStep(steps, "update search index", () =>
-			upsertSearchEntryFromStoredMeta({ ...section, id: sectionId }, filePath, metaData),
+			upsertSearchEntryFromStoredMeta({ ...section, id: sectionId }, filePath, stored.entry),
 		);
 	} else {
 		addPipelineStep(
@@ -481,12 +500,14 @@ async function warmSectionThumb(payload) {
 			)
 	);
 	if (mediaKind === "image" && !isVideoPath(filePath)) {
+		const baseline = await readStoredMetaForFile(section, filePath);
 		const thumbPhashSource =
 			thumb.kind === "buffer" ? thumb.buffer : thumb.generatedBuffer;
 		const metaData = await runPipelineStep(steps, "build image metadata", async () =>
 			buildImageMetaData(section, filePath, {
 				sourceBuffer: getImageSourceBuffer ? await getImageSourceBuffer() : undefined,
 				phashSourceBuffer: thumbPhashSource,
+				existingMeta: baseline,
 				onPhashTiming: (timing) =>
 					addMeasuredPipelineStep(
 						steps,
@@ -497,11 +518,11 @@ async function warmSectionThumb(payload) {
 					),
 			}),
 		);
-		await runPipelineStep(steps, "store metadata", () =>
-			writeStoredMetaForFile(section, filePath, metaData),
+		const stored = await runPipelineStep(steps, "store metadata", () =>
+			storeGeneratedMetadata(section, filePath, metaData, baseline),
 		);
 		await runBestEffortPipelineStep(steps, "update search index", () =>
-			upsertSearchEntryFromStoredMeta({ ...section, id: sectionId }, filePath, metaData),
+			upsertSearchEntryFromStoredMeta({ ...section, id: sectionId }, filePath, stored.entry),
 		);
 		if (isDescriptionQueueConfigured()) {
 			await runPipelineStep(steps, "queue description job", () =>
@@ -514,7 +535,7 @@ async function warmSectionThumb(payload) {
 		if (!cachedMeta) {
 			const data = await runPipelineStep(steps, "probe video metadata", () =>
 				new Promise((resolve, reject) =>
-					FfmpegCommand.ffprobe(joinSectionPath(section.path, filePath), (error, result) =>
+					FfmpegCommand.ffprobe(joinContainedSectionPath(section.path, filePath), (error, result) =>
 						error ? reject(error) : resolve(result),
 					),
 				),

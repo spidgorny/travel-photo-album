@@ -385,7 +385,7 @@ test("scans only a safe subtree, deduplicates active scans, and tracks processes
 		const badFileKey = getV2MetadataFileKey(migrationSection, badFilePath);
 		await client.sadd(badFileKey, "preserve");
 		await assert.rejects(readStoredMetaForFile(migrationSection, badFilePath), /WRONGTYPE/);
-		await assert.rejects(writeStoredMetaForFile(migrationSection, badFilePath, { COMPUTED: {} }), /invalid type/);
+		await assert.rejects(writeStoredMetaForFile(migrationSection, badFilePath, { COMPUTED: {} }), /invalid type|WRONGTYPE/);
 		assert.deepEqual(await client.smembers(badFileKey), ["preserve"]);
 		const rescan = await scanCollection({
 			collectionInput: "test",

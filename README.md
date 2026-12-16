@@ -150,8 +150,7 @@ When a folder contains only undated photos, the gallery instead provides a filen
 
 ### Prerequisites
 
-- Node.js 20+ recommended
-- npm
+- Node.js 24 and Yarn 1
 - access to the media folders referenced by `config.json`
 - optional: Docker Desktop for Typesense, Kvrocks, Redis, and worker containers
 - optional: `ffmpeg` for video thumbnail generation workflows
@@ -159,7 +158,7 @@ When a folder contains only undated photos, the gallery instead provides a filen
 ### 1. Install dependencies
 
 ```bash
-npm install
+yarn install --frozen-lockfile
 ```
 
 ### 2. Configure collections
@@ -197,13 +196,12 @@ Notes:
 
 ```bash
 cp .env.example .env
-cp .env.example .env.local
 ```
 
 Important defaults from `.env.example`:
 
 - `REDIS_URL` and `THUMB_KV_URL` target Kvrocks on port `6666`
-- `BULLMQ_REDIS_URL` and `THUMB_QUEUE_URL` target Redis on port `6379`
+- `BULLMQ_REDIS_URL` and `THUMB_QUEUE_URL` target the local Compose Redis port `6399`
 - `TYPESENSE_PROTOCOL`, `TYPESENSE_HOST`, `TYPESENSE_PORT`, `TYPESENSE_API_KEY`, and `TYPESENSE_COLLECTION` define the default search endpoint for the app
 - `*_TYPESENSE_*` overrides point Docker workers and the indexer at the internal `typesense` service on the compose network
 - `TYPESENSE_HEALTH_TIMEOUT_SECONDS` controls how long the Docker indexer waits for Typesense to become ready
@@ -294,9 +292,9 @@ By default the Docker `description-worker` talks to **host Ollama** via `host.do
 Recursively scan one collection and enqueue work for all nested folders:
 
 ```bash
-npm run warmup:thumbs -- 5
-npm run warmup:thumbs -- "P:/Photos"
-npm run benchmark:thumbs -- --width 100 --delay-ms 100
+yarn warmup:thumbs 5
+yarn warmup:thumbs "P:/Photos"
+yarn benchmark:thumbs --width 100 --delay-ms 100
 ```
 
 ### Face indexing and person-name search
@@ -333,7 +331,7 @@ uv run python scripts/index-faces.py --section 4 --people-file ./people.json
 uv run python scripts/index-faces.py --people-file ./people.json --force
 ```
 
-The script writes InsightFace results into Kvrocks under a dedicated face namespace. The app and search indexer then read `personNames` from Kvrocks, so searching for a known person name works after you rerun `npm run index:search`.
+The script writes InsightFace results into Kvrocks under a dedicated face namespace. The app and search indexer then read `personNames` from Kvrocks, so searching for a known person name works after you rerun `yarn index:search`.
 
 Optional flags:
 
@@ -343,29 +341,32 @@ Optional flags:
 ### Queue a full collection scan
 
 ```bash
-npm run queue:scan -- 5
-docker compose run --rm media-worker npm run queue:scan -- 5
+yarn queue:scan 5
+docker compose run --rm media-worker yarn queue:scan 5
 ```
 
 ### Run the workers directly
 
 ```bash
-npm run worker:media
-npm run worker:description
+yarn worker:media
+yarn worker:description
 ```
 
 ### Backfill geolocation from stored GPS
 
 ```bash
-npm run index:geolocation
-npm run index:geolocation -- --force
+yarn index:geolocation
+yarn index:geolocation --force
 ```
 
 This scans stored metadata in Kvrocks and fills in reverse-geocoded city information where possible.
+Previously indexed photos without GPS metadata need their original volumes mounted
+and a forced media scan (`yarn queue:scan <collection> --force`) before this
+backfill can derive cities. Not every photo contains GPS coordinates.
 
 ### Migrate Kvrocks metadata to v2
 
-V2 stores each file's metadata separately with a per-directory index. Disk `thumbPath` metadata is unchanged. The application defaults to `KV_METADATA_VERSION=1` until the migration is complete.
+V2 stores each file's metadata separately with a per-directory index and is the default for new installations. Disk `thumbPath` metadata is unchanged. On an existing v1 installation, explicitly set `KV_METADATA_VERSION=1` in every process until migration and coordinated cutover are complete; do not allow v1 and v2 writers to run together.
 
 1. Stop **all** app servers, media/description workers, indexers, and metadata scripts that could write metadata. Keep Kvrocks running and take a verified consistent backup.
 2. Run `yarn migrate:metadata-v2` for a dry run. Resolve inaccessible collections, conflicting legacy aliases, and unmapped keys before proceeding.
@@ -376,11 +377,20 @@ Do not run older writers after switching: they write v1 while v2 readers prefer 
 
 When collections are offline, `yarn migrate:metadata-v2 --registry-only` previews migration using stored file-path registries without reading the originals. Add `--apply --writers-stopped` to migrate the directories it can identify. Unmapped v1 keys remain untouched and v2 reads fall back to them when the relevant directory is accessed. This is a partial migration: v2-only scans and coverage reports can omit unmapped entries. Re-run the full migration when the collection paths are accessible; do not treat the migration as complete while keys remain unmapped.
 
+Disk-backed `meta.json` updates use a per-directory `meta.json.lock` directory.
+If a writer crashes, a later update can time out on its abandoned lock. Stop
+all writers and verify none is using that directory before manually removing
+the lock directory; do not remove an active writer's lock.
+
+Media path checks reject escaping symlinks before filesystem access, but a
+concurrent process able to replace paths between the check and open can still
+race the check. Keep media roots writable only by trusted local processes.
+
 ### Backfill missing perceptual hashes from stored thumbnails
 
 ```bash
-npm run index:phash -- 5
-npm run index:phash -- "P:/Photos" --force
+yarn index:phash 5
+yarn index:phash "P:/Photos" --force
 ```
 
 This script:
@@ -393,17 +403,30 @@ This script:
 ### Build the search index
 
 ```bash
-npm run index:search
-npm run index:search -- --section 5
-npm run index:search -- --section "P:/Photos"
+yarn index:search
+yarn index:search --section 5
+yarn index:search --section "P:/Photos"
 ```
 
-To rebuild automatically in Docker, run the `search-indexer` service. It executes `npm run index:search`
+To rebuild automatically in Docker, run the `search-indexer` service. It executes `yarn index:search`
 on a loop, waits for Typesense health first, and receives `TYPESENSE_*` connection settings over the
 compose network.
 
-The application-side search/index implementation still uses the existing SQLite helpers today; this
-infrastructure change only swaps the Docker/bootstrap defaults over to a networked Typesense service.
+The `/queues` dashboard can request a rebuild from the running `search-indexer`.
+Requests are deduplicated and progress appears in the process list. A request
+waiting for a running rebuild is handled afterward; failed requests are retained
+for the service to retry after restart.
+
+Rebuilds require Redis and Kvrocks. They check metadata availability before
+replacing the index, but replacement is not atomic: search may be incomplete
+during a rebuild, and an import failure can leave it incomplete. Concurrent
+metadata edits may require another rebuild. Avoid running older indexers that do
+not use the rebuild lock. Stop all indexers and verify none is running before
+manually removing an abandoned `<THUMB_QUEUE_PREFIX>:search-rebuild:lock` key
+from BullMQ Redis after a crash (the default prefix is `travel-photo-album`).
+Normal shutdown waits for an active rebuild to finish.
+
+The application indexes and searches metadata using Typesense.
 
 Set `SEARCH_INDEX_INTERVAL_SECONDS` in `.env` to change the schedule. The default is `3600`
 seconds (once per hour).
@@ -414,11 +437,14 @@ Use these commands to validate changes:
 
 ```bash
 docker compose config --quiet
-npm run typecheck
-npm run build
+yarn typecheck
+yarn lint
+yarn test
+yarn build
 ```
 
-`npm run lint` runs `eslint .` (Next.js 16 no longer provides `next lint`).
+`yarn lint` runs `eslint .`; CI runs the same checks and the Node test suite.
+Integration tests require `redis-server` on `PATH`.
 
 ## Repository layout
 
@@ -428,11 +454,11 @@ app/
   _components/         Colocated client UI
   search/              Search results page
 lib/
-  config.ts            Platform-aware collection config normalization
-  files.ts             Filesystem helpers and date extraction
-  file-meta.ts         Metadata, GPS, and pHash helpers
-  thumb-store.ts       Thumbnail/blob storage access
-  search-index.ts      Search indexing helpers (currently SQLite-backed in app code)
+  config/config.ts     Platform-aware collection configuration
+  media/files.ts       Filesystem helpers and date extraction
+  media/file-meta.ts    Metadata, GPS, and pHash helpers
+  media/thumb-store.ts Thumbnail/blob storage access
+  search/search-index.ts Typesense indexing helpers
 scripts/
   warmup-thumbnails.ts
   enqueue-collection-scan.ts
@@ -448,7 +474,7 @@ redis/                 Local Redis persistence
 
 ## Operational notes
 
-- `config.json` section order is part of the public API because the array index becomes the `sectionId`
+- API paths use collection names; numeric section indices remain accepted for compatibility
 - `lib/media/files.ts#getFileDate()` extracts `YYYYMMDD` from filenames before falling back to filesystem timestamps
 - API payload shapes are intentionally stable because the client expects fields such as `{ files }`, `{ dates }`, and `COMPUTED.Width`
 - `data/` is ignored and safe for generated local artifacts
@@ -461,20 +487,20 @@ redis/                 Local Redis persistence
 
 - confirm the collection path in `config.json`
 - verify Kvrocks and Redis connectivity if you use queue-backed storage
-- run `npm run warmup:thumbs -- <collection>`
+- run `yarn warmup:thumbs <collection>`
 - ensure `media-worker` is running for queued jobs
 
 ### Search returns no results
 
 - make sure descriptions or city metadata exist
-- run `npm run index:search`
+- run `yarn index:search`
 - verify the app or worker can reach `http://127.0.0.1:8108` locally, or `http://typesense:8108` from Docker services
 - if using generated descriptions, ensure the description worker and Ollama are configured
 
 ### pHash is missing
 
 - make sure thumbnails already exist
-- run `npm run index:phash -- <collection-id-or-name>`
+- run `yarn index:phash <collection-id-or-name>`
 
 ### Docker storage keeps disappearing
 
@@ -488,7 +514,6 @@ redis/                 Local Redis persistence
 - richer map-based browsing
 - batch metadata editing
 - smarter duplicate review workflows
-- flat-config ESLint migration
 
 ## License
 

@@ -22,7 +22,10 @@ import { closeThumbKvClient } from "../lib/media/thumb-store.ts";
 import { ensureOllamaModel } from "../lib/system/ollama-model.ts";
 
 if (!isAutoDescriptionEnabled()) {
-	console.error("Description worker is waiting: set OLLAMA_BASE_URL and OLLAMA_MODEL and restart it.");
+	console.error("description_worker.configuration", {
+		"description_worker.result": "failed",
+		"description_worker.reason": "set OLLAMA_BASE_URL and OLLAMA_MODEL and restart",
+	});
 	while (true) await new Promise((resolve) => setTimeout(resolve, 60_000));
 }
 
@@ -34,7 +37,11 @@ while (true) {
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		if (message !== lastOllamaError) {
-			console.warn("Description worker is waiting for Ollama:", message);
+			console.warn("description_worker.model", {
+				"description_worker.result": "waiting",
+				"description_worker.reason": "waiting for Ollama",
+				"error.message": message,
+			});
 			lastOllamaError = message;
 		}
 		await new Promise((resolve) => setTimeout(resolve, 5000));
@@ -50,11 +57,9 @@ const queue = new Queue(descriptionQueueName, {
 	connection,
 	prefix: descriptionQueuePrefix,
 });
-const workerStartedAt = Date.now();
 let processedThisRun = 0;
 let totalObserved = 0;
 const concurrency = getDescriptionWorkerConcurrency();
-const activeDescriptionStartedAt = new Map();
 
 const worker = new Worker(
 	descriptionQueueName,
@@ -88,23 +93,6 @@ function formatJobFilePath(filePath) {
 	return "unknown-file";
 }
 
-function summarizeDescription(description) {
-	if (typeof description !== "string") {
-		return "";
-	}
-	return description.replace(/\s+/g, " ").trim();
-}
-
-function formatElapsed(elapsedMilliseconds) {
-	if (!Number.isFinite(elapsedMilliseconds) || elapsedMilliseconds < 0) {
-		return "--";
-	}
-	if (elapsedMilliseconds < 1000) {
-		return `${Math.round(elapsedMilliseconds)}ms`;
-	}
-	return `${(elapsedMilliseconds / 1000).toFixed(1)}s`;
-}
-
 function getDescriptionWorkerConcurrency() {
 	const parsedConcurrency = Number(process.env.DESCRIPTION_WORKER_CONCURRENCY ?? 1);
 	return Number.isInteger(parsedConcurrency) && parsedConcurrency > 0 ? parsedConcurrency : 1;
@@ -116,82 +104,68 @@ async function logQueueDepth() {
 	const queued = (counts.waiting ?? 0) + (counts.delayed ?? 0);
 	const currentTotal = processedThisRun + active + queued;
 	totalObserved = Math.max(totalObserved, currentTotal);
-	const percentComplete =
-		totalObserved > 0 ? `${((processedThisRun / totalObserved) * 100).toFixed(1)}%` : "0.0%";
-	const remaining = Math.max(totalObserved - processedThisRun, 0);
-	const elapsedSeconds = Math.max((Date.now() - workerStartedAt) / 1000, 1);
-	const throughputPerSecond = processedThisRun / elapsedSeconds;
-	const eta =
-		throughputPerSecond > 0 ? `ETA ${formatEta(remaining / throughputPerSecond)}` : "ETA --";
-	console.log(
-		`${percentComplete} total=${totalObserved} processed/active/queued=${processedThisRun}/${active}/${queued} ${eta}`,
-	);
-}
-
-function formatEta(totalSeconds) {
-	if (!Number.isFinite(totalSeconds) || totalSeconds < 0) {
-		return "--";
-	}
-	const rounded = Math.ceil(totalSeconds);
-	const hours = Math.floor(rounded / 3600);
-	const minutes = Math.floor((rounded % 3600) / 60);
-	const seconds = rounded % 60;
-	if (hours > 0) {
-		return `${hours}h${minutes.toString().padStart(2, "0")}m`;
-	}
-	if (minutes > 0) {
-		return `${minutes}m${seconds.toString().padStart(2, "0")}s`;
-	}
-	return `${seconds}s`;
+	console.log("description_worker.queue_depth", {
+		"description_worker.result": "succeeded",
+		"queue.processed": processedThisRun,
+		"queue.active": active,
+		"queue.queued": queued,
+		"queue.observed_total": totalObserved,
+	});
 }
 
 worker.on("ready", () => {
-	console.log(
-		`Description worker ready on queue ${descriptionQueuePrefix}:${descriptionQueueName} (concurrency ${concurrency})`,
-	);
+	console.log("description_worker.start", {
+		"description_worker.result": "succeeded",
+		"queue.name": descriptionQueueName,
+		"queue.prefix": descriptionQueuePrefix,
+		"worker.concurrency": concurrency,
+	});
 	void logQueueDepth().catch((error) => {
-		console.error(`queue depth failed ${error.message}`);
+		console.error("description_worker.queue_depth", { "description_worker.result": "failed", "error.message": error.message });
 	});
 });
 
 worker.on("active", (job) => {
 	const jobName = resolveDescriptionJobName(job.name, job.data);
 	if (jobName === descriptionJobActions.generateImageDescription) {
-		activeDescriptionStartedAt.set(job.id ?? job.name, Date.now());
-		console.log(`describing ${formatJobFilePath(job.data?.filePath)}`);
+		console.log("description_worker.job", {
+			"description_worker.result": "started",
+			"job.id": job.id ?? "",
+			"media.file_path": formatJobFilePath(job.data?.filePath),
+		});
 	}
 });
 
 worker.on("completed", (job, result) => {
-	const startedAt = activeDescriptionStartedAt.get(job.id ?? job.name);
-	activeDescriptionStartedAt.delete(job.id ?? job.name);
-	const elapsedSuffix = startedAt ? ` (${formatElapsed(Date.now() - startedAt)})` : "";
 	const filePath = formatJobFilePath(result?.filePath ?? job?.data?.filePath);
-	const description = summarizeDescription(result?.description);
-	if (description) {
-		console.log(`described ${filePath}${elapsedSuffix} :: ${description}`);
-	} else {
-		const suffix = result?.reason ? ` (${result.reason})` : "";
-		console.log(`described ${filePath}${elapsedSuffix}${suffix}`);
-	}
+	console.log("description_worker.job", {
+		"description_worker.result": "completed",
+		"job.id": job.id ?? "",
+		"media.file_path": filePath,
+		"job.reason": result?.reason ?? "",
+	});
 	processedThisRun += 1;
 	void logQueueDepth().catch((error) => {
-		console.error(`queue depth failed ${error.message}`);
+		console.error("description_worker.queue_depth", { "description_worker.result": "failed", "error.message": error.message });
 	});
 });
 
 worker.on("failed", (job, error) => {
 	const jobName = job ? resolveDescriptionJobName(job.name, job.data) : "unknown";
-	activeDescriptionStartedAt.delete(job?.id ?? job?.name ?? "unknown");
-	console.error(`failed ${job?.id ?? "unknown"} ${jobName} ${error.message}`);
+	console.error("description_worker.job", {
+		"description_worker.result": "failed",
+		"job.id": job?.id ?? "",
+		"job.name": jobName,
+		"error.message": error.message,
+	});
 	processedThisRun += 1;
 	void logQueueDepth().catch((queueError) => {
-		console.error(`queue depth failed ${queueError.message}`);
+		console.error("description_worker.queue_depth", { "description_worker.result": "failed", "error.message": queueError.message });
 	});
 });
 
 worker.on("error", (error) => {
-	console.error(`worker error ${error.message}`);
+	console.error("description_worker.runtime", { "description_worker.result": "failed", "error.message": error.message });
 });
 
 let shuttingDown = false;
@@ -201,16 +175,19 @@ async function shutdown(signal, exitCode = 0) {
 		return;
 	}
 	shuttingDown = true;
-	console.log(`shutting down description worker after ${signal}`);
+	console.log("description_worker.shutdown", { "description_worker.result": "started", "process.signal": signal });
 	await worker.close().catch((error) => {
-		console.error(`worker close failed ${error.message}`);
+		console.error("description_worker.shutdown", { "description_worker.result": "failed", "error.message": error.message });
 		exitCode = 1;
 	});
 	await queue.close().catch((error) => {
-		console.error(`queue close failed ${error.message}`);
+		console.error("description_worker.shutdown", { "description_worker.result": "failed", "error.message": error.message });
 		exitCode = 1;
 	});
 	await Promise.allSettled([closeThumbKvClient(), closeRedisClient()]);
+	console.log("description_worker.shutdown", {
+		"description_worker.result": exitCode === 0 ? "completed" : "failed",
+	});
 	process.exit(exitCode);
 }
 
@@ -221,11 +198,11 @@ process.on("SIGTERM", () => {
 	void shutdown("SIGTERM");
 });
 process.on("uncaughtException", (error) => {
-	console.error(error);
+	console.error("description_worker.runtime", { "description_worker.result": "failed", "error.message": error.message });
 	void shutdown("uncaughtException", 1);
 });
 process.on("unhandledRejection", (error) => {
-	console.error(error);
+	console.error("description_worker.runtime", { "description_worker.result": "failed", "error.message": error instanceof Error ? error.message : String(error) });
 	void shutdown("unhandledRejection", 1);
 });
 

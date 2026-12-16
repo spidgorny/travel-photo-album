@@ -11,6 +11,7 @@ import {
 } from "../media/file-meta.ts";
 import type { StoredDirectoryMetaEntry, StoredFaceMetadata } from "../media/files-types.ts";
 import { formatDayKey, getFileDate } from "../media/files.ts";
+import { getThumbKvClient } from "../media/thumb-store.ts";
 
 export interface SearchSection extends ConfigSection {
 	id: number;
@@ -72,6 +73,7 @@ interface SearchGroupedHit<TDocument> {
 }
 
 interface SearchResponse<TDocument> {
+	found?: number;
 	hits?: Array<SearchHit<TDocument>>;
 	grouped_hits?: Array<SearchGroupedHit<TDocument>>;
 	num_documents?: number;
@@ -1001,35 +1003,56 @@ export async function rebuildSearchIndex(
 		replaceAll,
 	});
 
-	if (replaceAll) {
-		await Promise.all([
-			dropCollection(typesense.entriesCollection),
-			dropCollection(typesense.groupsCollection),
-		]);
-	}
-
-	await ensureCollections();
-
+	const client = await getThumbKvClient();
+	if (!client) throw new Error("Kvrocks is unavailable; search index was not changed");
+	await client.ping();
+	const existingEntries = await collectionExists(typesense.entriesCollection);
+	const documents = [];
 	for (const section of sections) {
+		if (section.thumbPath && !fs.statSync(section.thumbPath, { throwIfNoEntry: false })?.isDirectory()) {
+			throw new Error(`Metadata directory unavailable for ${section.name}; search index was not changed`);
+		}
 		onProgress?.({
 			phase: "section-start",
 			sectionId: section.id,
 			sectionName: section.name,
 		});
+		const result = await collectSectionDocuments(section, onProgress);
+		if (!result.indexed && existingEntries) {
+			const previous = await searchCollection<Record<string, unknown>>(typesense.entriesCollection, {
+				q: "*",
+				filter_by: `section_id:=${section.id}`,
+				per_page: "1",
+			});
+			if (typeof previous.found !== "number" || previous.found > 0) {
+				throw new Error(`No metadata found for ${section.name}; search index was not changed`);
+			}
+		}
+		documents.push({ section, ...result });
+	}
+	const currentClient = await getThumbKvClient();
+	if (!currentClient) throw new Error("Kvrocks became unavailable; search index was not changed");
+	await currentClient.ping();
+
+	if (replaceAll) {
+		await dropCollection(typesense.entriesCollection);
+		await dropCollection(typesense.groupsCollection);
+	}
+
+	await ensureCollections();
+
+	for (const { section, indexed, entries, groups } of documents) {
 		if (!replaceAll) {
-			await Promise.all([
-				deleteDocumentsByFilter(
-					typesense.entriesCollection,
-					`section_id:=${section.id}`,
-				),
-				deleteDocumentsByFilter(
-					typesense.groupsCollection,
-					`section_id:=${section.id}`,
-				),
-			]);
+			await deleteDocumentsByFilter(
+				typesense.entriesCollection,
+				`section_id:=${section.id}`,
+			);
+			await deleteDocumentsByFilter(
+				typesense.groupsCollection,
+				`section_id:=${section.id}`,
+			);
 		}
 
-		const { indexed, entries, groups } = await collectSectionDocuments(section, onProgress);
 		if (!indexed) {
 			onProgress?.({
 				phase: "section-complete",
@@ -1041,8 +1064,10 @@ export async function rebuildSearchIndex(
 			continue;
 		}
 
-		await Promise.all([
-			importDocuments(typesense.entriesCollection, entries, (documentsImported, totalDocuments, batchNumber, batchCount) =>
+		await importDocuments(
+			typesense.entriesCollection,
+			entries,
+			(documentsImported, totalDocuments, batchNumber, batchCount) =>
 				onProgress?.({
 					phase: "section-import",
 					sectionId: section.id,
@@ -1053,8 +1078,11 @@ export async function rebuildSearchIndex(
 					batchNumber,
 					batchCount,
 				}),
-			),
-			importDocuments(typesense.groupsCollection, groups, (documentsImported, totalDocuments, batchNumber, batchCount) =>
+		);
+		await importDocuments(
+			typesense.groupsCollection,
+			groups,
+			(documentsImported, totalDocuments, batchNumber, batchCount) =>
 				onProgress?.({
 					phase: "section-import",
 					sectionId: section.id,
@@ -1065,8 +1093,7 @@ export async function rebuildSearchIndex(
 					batchNumber,
 					batchCount,
 				}),
-			),
-		]);
+		);
 		onProgress?.({
 			phase: "section-complete",
 			sectionId: section.id,

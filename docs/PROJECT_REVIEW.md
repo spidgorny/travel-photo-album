@@ -5,15 +5,15 @@ Baseline: `f64dc90` (dependencies updated, config loader fixed). `yarn typecheck
 
 ## Verdict
 
-This project is a **private, local-only application** and is not intended to be hosted or exposed to untrusted users. Authentication is therefore not a requirement, local Docker use of `.env` is acceptable, and CDN caching is outside the deployment model. The **library layer** largely delivers the stated goals. The previously reported home-page and runtime startup defects have been fixed in source; the local production build and HTTP smoke checks pass. Docker image builds remain unverified because Docker cannot trust the TLS certificates used for package downloads in this environment. Path traversal is verified and should be fixed as defense in depth, especially before exposing the app beyond its trusted local user.
+This project is a **private, local-only application** and is not intended to be hosted or exposed to untrusted users. Authentication is therefore not a requirement, local Docker use of `.env` is acceptable, and CDN caching is outside the deployment model. The previously reported home-page and runtime startup defects have been fixed. Path validation and symlink checks provide defense in depth, subject to the check/open race described below.
 
 | Goal | State |
 | --- | --- |
-| Index files on disk | ✅ scan + lazy paths work; listing cache never refreshes (see below) |
-| Extract metadata | ✅ EXIF/GPS/dims/colour/pHash/city; directory-blob storage doesn't scale or protect concurrent writes |
-| LLM object detection | ⚠️ one-sentence caption via Ollama, no structured objects, no timeout, failures silently swallowed |
+| Index files on disk | ✅ scan + lazy paths work; explicit scans refresh listings |
+| Extract metadata | ✅ EXIF/GPS/dims/colour/pHash/city; v2 per-file Kvrocks storage and serialized disk writes |
+| LLM object detection | ⚠️ one-sentence caption via Ollama, not structured objects |
 | Thumbnails in Kvrocks | ✅ with disk `thumbPath` fallback; KV/disk/queue all optional and degrade gracefully |
-| Quick UI for images/folders | ❌ `app/page.tsx` is a stub and every link points at it |
+| Quick UI for images/folders | ✅ `app/page.tsx` mounts the album shell |
 
 What already works well: queue jobs use `attempts: 3` with backoff and `jobId` dedupe, and the worker skips already-done steps; Typesense indexing deletes per-section documents before re-importing, so deletions are handled (hourly); `/api/dates` paginates and can serve from Kvrocks without touching the NAS; `scripts/health-check.ts` covers the whole service graph.
 
@@ -26,9 +26,7 @@ GET /api/photo/volumes-photo-new/..%2F..%2F..%2F..%2F..%2F..%2Fetc%2Fpasswd
 → 200, 9350 bytes, contents of /etc/passwd
 ```
 
-`joinSectionPath()` now rejects hidden, traversal, absolute and separator-containing path segments and checks lexical containment. Next decodes `%2F` inside catch-all segments, so decoded separators are rejected by the joiner. Symbolic links can still point outside a configured root; lexical checks alone do not provide filesystem containment. Some cache-backed paths can bypass the joiner, so route-level validation and tests are still needed. With the app confined to a trusted local user, missing authentication is an accepted deployment choice.
-
-For full containment, validate route inputs before cache access and address symlink escapes, including write paths. Root-only paths must remain valid for collection scans. Reassess the trust boundary before any LAN, public, or multi-user exposure.
+Routes validate decoded segments before cache access, and filesystem accesses check symlinks against the configured root. Root-only paths remain valid for collection scans. These checks are not race-free: a process able to replace a path between validation and opening it could bypass them. Keep media roots writable only by trusted local processes, and reassess the trust boundary before any broader exposure.
 
 Other findings, interpreted for the local-only deployment:
 
@@ -49,26 +47,25 @@ Other findings, interpreted for the local-only deployment:
 ## High: data integrity and scale
 
 - **Folder listings:** no TTL is needed for the mostly read-only archive; explicit scans refresh them. New keys encode the section name and folder as a tuple, duplicate section names are rejected, and legacy keys are read only when unambiguous. Scans store both ctime and mtime; existing cached entries need a rescan to acquire missing timestamps.
-- **Metadata concurrency:** Kvrocks metadata has been migrated to the v2 per-file DAO; v1 keys remain as a backup. Same-file stale updates and disk-backed cross-process writes can still overwrite changes; disk `thumbPath` metadata remains directory-based.
-- **Occasional source deletions need conservative reconciliation.** Stale thumbnail and metadata entries can remain in Kvrocks after a file is removed. Add a per-section cleanup only after a complete successful scan confirms the source is absent; first verify the configured NAS root is mounted, exists, and is readable. If a root is unavailable, enumeration fails, or the result is suspiciously empty, skip deletion for that section. Never interpret a failed scan as an empty library or flush/expire the whole Kvrocks database. Typesense reindexing already prunes documents per section.
+- **Metadata concurrency:** Kvrocks uses v2 per-file compare-and-set updates, and disk-backed directory metadata uses a cross-process lock and atomic rename. Writers must all use the same metadata version. A crash can leave a disk lock requiring manual recovery after all writers stop; search indexing is not transactional with metadata updates and may need a rebuild after concurrent changes.
+- **Occasional source deletions need conservative reconciliation.** Stale thumbnail and metadata entries can remain in Kvrocks after a file is removed. Cleanup is not implemented: existing thumbnail keys hash the source path and variant without recording a reversible index, and deletion must also account for legacy fallback, metadata/face/search registries, concurrent writers, and mount state. Add a dry-run-first per-section cleanup only after a complete successful scan confirms the source is absent; first verify the configured NAS root is mounted, exists, and is readable. If a root is unavailable, enumeration fails, or the result is suspiciously empty, skip deletion for that section. Never interpret a failed scan as an empty library or flush/expire the whole Kvrocks database. Typesense reindexing already prunes documents per section.
 - **Search:** missing configuration or collections now produce an actionable message, and grouped results are paginated across sections. The day-filter path retains its local metadata fallback.
 - **Ollama:** caption requests time out after ten minutes, and generation failures propagate to BullMQ for retries.
 
 ## Medium: hygiene
 
-- 30 files opt out with `@ts-nocheck`; `lib/mysql/`, `lib/pdf/`, most of `lib/utils/` and `lib/api/` are dead ports whose dependencies aren't installed.
-- 134 `console.log` calls (including debug noise like `console.log("reading", …)` and `console.log({iFrom})`); no structured logging, no error reporting.
+- Numerous files opt out with `@ts-nocheck`; unused API, utility, MySQL and PDF modules are quarantined in `lib/legacy/`.
+- Application and worker operational logs use structured events; interactive CLI reports remain human-readable.
 - Unused dependencies: `next-auth`, `globby`, `react-focus-on`. `app/test/meta` hardcodes a NAS path in production.
-- No tests, no CI. README contradicts reality (npm vs yarn, `lib/config.ts` paths that moved, "SQLite-backed search"), and `.github/copilot-instructions.md` claims lint is broken.
+- Node tests and a GitHub Actions workflow cover typecheck, lint, test, and build. README and `.github/copilot-instructions.md` have been reconciled with current commands.
 - `docker compose` sets `NODE_ENV: development` for the Next service while running `next start`.
 
 ## Sprint plan
 
 ### Sprint 1 — stop the bleeding (days, not weeks)
 
-- [ ] Path containment: the `joinSectionPath` lexical guard rejects dot/hidden and separator-containing segments; symlink containment and route-level validation/tests for `..`, `%2F`, and absolute paths remain. This is defense in depth for the local deployment and a prerequisite to broader exposure.
+- [x] Path containment: validate decoded routes and reject escaping symlinks, subject to the check/open race noted above.
 - [x] No authentication work is needed for the private, local-only deployment. Revisit access control and PATCH origin protections only if the trust boundary changes.
-- [ ] Consider reducing stack/path/connection details in API responses; these are not current local-deployment blockers.
 - [x] Remove the unused Lambda endpoints and hardcoded token.
 - [x] Restore `app/page.tsx` to mount `PhotoAlbumShell`; album routes select the section and folder.
 - [x] Fix the runtime: install `tsx` as a production dependency, copy `config.json` into the Next image, and add the `/api/health` route used by the Docker healthcheck.
@@ -79,13 +76,17 @@ Other findings, interpreted for the local-only deployment:
 - [x] Migrate Kvrocks metadata to the v2 per-file DAO with `yarn migrate:metadata-v2`, then configure writers to use v2. Disk `thumbPath` metadata remains directory-based.
 - [ ] Safe orphan cleanup: reconcile per section after a complete successful scan of an accessible NAS root, deleting only entries confirmed absent. Abort cleanup on mount/access/enumeration errors or suspiciously empty results; never expire or flush the whole Kvrocks database.
 - [ ] Ollama: requests time out and failures reach queue retries; consider a description length cap and verify Typesense reindexing after PATCH separately.
-- [ ] Search: missing configuration and indexes are reported and results are paginated; a "rebuild index" action on the queues dashboard remains optional.
+- [x] Search: missing configuration and indexes are reported, results are paginated, and the queues dashboard can request a rebuild from the indexer. Rebuilds are not atomic; see the README for failure and lock recovery details.
 
 ### Sprint 3 — make it maintainable
 
-- [ ] Add `node:test` unit tests for path joining, date parsing, key building and meta merge; wire typecheck + lint + test + build into GitHub Actions (`.github/workflows` is empty).
-- [ ] Delete or quarantine `lib/{mysql,pdf}` and the legacy `lib/api`/`lib/utils` files into `lib/legacy/` with a README note.
-- [ ] Replace `console.log` with a small logger; have `/api/health` report KV/Redis/Typesense/config section reachability.
-- [ ] Reconcile README and delete `.github/copilot-instructions.md` (or point it at `AGENTS.md`).
+- [x] Add Node tests and wire typecheck + lint + test + build into GitHub Actions.
+- [x] Quarantine unused `lib/api`/`lib/utils` modules alongside MySQL and PDF adapters in `lib/legacy/`.
+- [x] Convert application and worker operational logging; keep interactive CLI reports readable.
+- [x] Reconcile README and `.github/copilot-instructions.md`.
+
+### Sprint 9 — lowest priority
+
+- [ ] Consider reducing stack/path/connection details in API responses; these are not current local-deployment blockers.
 
 Suggested first PR: the traversal guard, the home page and the runtime fix are small, independent, and together turn this from "cannot run, unsafe" into "runnable and safe enough to test on the LAN".

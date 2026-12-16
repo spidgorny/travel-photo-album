@@ -11,7 +11,10 @@ export async function GET() {
 			{ headers: { "Cache-Control": "no-store" } },
 		);
 	} catch (error) {
-		console.error("process-info: unable to read queues", error);
+		console.error("process_info.read", {
+			"process_info.result": "failed",
+			"error.message": error instanceof Error ? error.message : String(error),
+		});
 		return NextResponse.json(
 			{ message: "Unable to read process status" },
 			{ status: 503 },

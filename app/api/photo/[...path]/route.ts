@@ -5,9 +5,10 @@ import invariant from "tiny-invariant";
 import { getConfig, type ConfigSection } from "../../../../lib/config/config";
 import {
 	getSectionById,
+	isSafePathSegments,
 	jsonError,
 } from "../../../../lib/api/api-route";
-import { joinSectionPath } from "../../../../lib/media/files";
+import { joinContainedSectionPath } from "../../../../lib/media/files";
 
 interface PhotoErrorResponse {
 	sectionId?: string;
@@ -27,6 +28,8 @@ interface RouteContext {
 export async function GET(_request: Request, { params }: RouteContext) {
 	const { path: pathSegments = [] } = await params;
 	const [sectionInput, ...filePath] = pathSegments;
+	if (!filePath.length || !isSafePathSegments(filePath))
+		return Response.json({ status: "error", message: "Invalid media path" }, { status: 400 });
 	let fullPath: string | undefined;
 	let section: ConfigSection | undefined;
 
@@ -34,7 +37,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
 		section = getSectionById(getConfig().sections, sectionInput);
 		invariant(section, "section");
 		invariant(section.path, "section.path");
-		fullPath = joinSectionPath(section.path, filePath);
+		fullPath = joinContainedSectionPath(section.path, filePath);
 		if (fullPath.toLowerCase().endsWith("mp4")) {
 			throw new Error("MP4 preview");
 		}

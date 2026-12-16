@@ -68,7 +68,10 @@ export async function storeFolderListing(
 	} catch (err: unknown) {
 		if (options.strict) throw err;
 		const msg = err instanceof Error ? err.message : String(err);
-		console.warn("folder-store: store failed:", msg);
+		console.warn("folder_listing.store", {
+			"folder_listing.result": "failed",
+			"error.message": msg,
+		});
 	}
 }
 
@@ -105,7 +108,10 @@ export async function readStoredFolderListing(
 		}));
 	} catch (err: unknown) {
 		const msg = err instanceof Error ? err.message : String(err);
-		console.warn("folder-store: read failed:", msg);
+		console.warn("folder_listing.read", {
+			"folder_listing.result": "failed",
+			"error.message": msg,
+		});
 		return null;
 	}
 }

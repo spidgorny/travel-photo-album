@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
-import { joinSectionPath } from "../lib/media/files.ts";
+import { joinContainedSectionPath, joinSectionPath } from "../lib/media/files.ts";
+import { getMetaFilePath } from "../lib/media/file-meta.ts";
 
 test("joins collection roots and ordinary nested media paths", () => {
 	assert.equal(joinSectionPath("/photos"), "/photos");
@@ -58,4 +62,26 @@ test("rejects missing roots and malformed path arrays", () => {
 	assert.throws(() => joinSectionPath("/photos", null), /Invalid/);
 	// @ts-expect-error Invalid input must be rejected at runtime.
 	assert.throws(() => joinSectionPath("/photos", [undefined]), /Invalid/);
+});
+
+test("rejects symlinks escaping the configured root, including metadata writes", () => {
+	const root = mkdtempSync(path.join(os.tmpdir(), "section-containment-"));
+	try {
+		const media = path.join(root, "media");
+		const outside = path.join(root, "outside");
+		mkdirSync(media);
+		mkdirSync(outside);
+		mkdirSync(path.join(media, "inside"));
+		writeFileSync(path.join(media, "inside", "photo.jpg"), "photo");
+		symlinkSync(outside, path.join(media, "escape"));
+		symlinkSync(path.join(media, "inside"), path.join(media, "safe"));
+		symlinkSync(path.join(outside, "missing"), path.join(media, "dangling"));
+		symlinkSync(path.join(outside, "meta.json"), path.join(media, "meta.json"));
+		assert.throws(() => joinContainedSectionPath(media, ["escape", "photo.jpg"]), /outside/);
+		assert.throws(() => joinContainedSectionPath(media, ["dangling"]), /ENOENT/);
+		assert.equal(joinContainedSectionPath(media, ["safe", "photo.jpg"]), path.join(media, "safe", "photo.jpg"));
+		assert.throws(() => getMetaFilePath({ name: "test", thumbPath: media }, ["photo.jpg"]), /ENOENT|outside/);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
 });

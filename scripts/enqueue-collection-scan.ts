@@ -62,6 +62,7 @@ export interface ScanCollectionOptions {
 	folder?: string[];
 	force?: boolean;
 	forceRotated?: boolean;
+	structuredLogs?: boolean;
 	onProgress?: (
 		progress: ScanProgress,
 		message: string,
@@ -75,6 +76,7 @@ export async function scanCollection({
 	folder = [],
 	force = false,
 	forceRotated = false,
+	structuredLogs = false,
 	onProgress,
 	sectionOverride,
 	sectionIdOverride,
@@ -96,12 +98,23 @@ export async function scanCollection({
 				"Collection root is unexpectedly empty; existing folder listing was preserved",
 			);
 	}
-	console.log(`Resolved collection: ${section.name}`);
-	console.log(`Root path: ${section.path}`);
+	const logScan = (event, message, fields = {}, warning = false) => {
+		if (!structuredLogs) {
+			(warning ? console.warn : console.log)(message);
+			return;
+		}
+		(warning ? console.warn : console.log)(`collection_scan.${event}`, {
+			"collection_scan.result": warning ? "failed" : "succeeded",
+			"section.name": section.name,
+			...fields,
+		});
+	};
+	logScan("start", `Resolved collection: ${section.name}`, { "collection.path": section.path });
+	if (!structuredLogs) console.log(`Root path: ${section.path}`);
 	const queue = createMediaQueue();
 	let descriptionQueue = null;
 	try {
-		console.log("Validating BullMQ connection...");
+		if (!structuredLogs) console.log("Validating BullMQ connection...");
 		await validateBullMqConnection(queue, mediaJobNames.warmSectionFile);
 		if (isDescriptionQueueConfigured()) {
 			descriptionQueue = new Queue(descriptionQueueName, {
@@ -116,8 +129,10 @@ export async function scanCollection({
 			});
 			await validateBullMqConnection(descriptionQueue, descriptionQueueName);
 		}
-		console.log("BullMQ connection OK.");
-		console.log("Scanning folders recursively...");
+		if (!structuredLogs) {
+			console.log("BullMQ connection OK.");
+			console.log("Scanning folders recursively...");
+		}
 
 		const scanStats = { directories: 0, files: 0, inaccessibleDirectories: 0 };
 		let enqueued = 0;
@@ -197,6 +212,7 @@ export async function scanCollection({
 						skipped,
 						scanned: scanStats.files,
 						label: "warmup",
+						logScan,
 					});
 					enqueued += added;
 					skipped += batchEntries.length - added;
@@ -208,6 +224,7 @@ export async function scanCollection({
 						skipped,
 						scanned: scanStats.files,
 						label: "description",
+						logScan,
 					});
 					enqueued += added;
 					skipped += descriptionBatchEntries.length - added;
@@ -219,7 +236,10 @@ export async function scanCollection({
 			async (directory, error) => {
 				scanStats.inaccessibleDirectories += 1;
 				const message = `Skipped inaccessible path ${directory.join("/")}: ${error.message}`;
-				console.warn(message);
+				logScan("directory", message, {
+					"folder.path": directory.join("/"),
+					"error.message": error.message,
+				}, true);
 				await reportProgress(message, true);
 			},
 		);
@@ -229,6 +249,7 @@ export async function scanCollection({
 			skipped,
 			scanned: scanStats.files,
 			label: "warmup",
+			logScan,
 		});
 		enqueued += mediaAdded;
 		skipped += batchEntries.length - mediaAdded;
@@ -239,16 +260,24 @@ export async function scanCollection({
 				skipped,
 				scanned: scanStats.files,
 				label: "description",
+				logScan,
 			});
 			enqueued += descriptionAdded;
 			skipped += descriptionBatchEntries.length - descriptionAdded;
 			descriptionBatchEntries.length = 0;
 		}
 
-		console.log(
+		logScan("complete",
 			`Scan complete: ${scanStats.directories} director${scanStats.directories === 1 ? "y" : "ies"}, ${scanStats.files} candidate files`,
+			{
+				"scan.directories": scanStats.directories,
+				"scan.files": scanStats.files,
+				"scan.inaccessible_directories": scanStats.inaccessibleDirectories,
+				"scan.enqueued": enqueued,
+				"scan.skipped": skipped,
+			},
 		);
-		console.log(
+		if (!structuredLogs) console.log(
 			`Queued ${enqueued} warmup jobs (${skipped} skipped) in ${formatDuration(Date.now() - startedAt)}`,
 		);
 		const warning = scanStats.inaccessibleDirectories
@@ -444,8 +473,9 @@ async function flushBatch(queue, batchEntries, stats) {
 	}
 	const jobs = await queue.addBulk(batchEntries);
 	const added = jobs.filter((job, index) => job.id === batchEntries[index].opts.jobId).length;
-	console.log(
+	stats.logScan("enqueue",
 		`enqueued ${stats.enqueued + added} ${stats.label} jobs (${stats.scanned} scanned, ${stats.skipped + batchEntries.length - added} skipped)`,
+		{ "queue.kind": stats.label, "scan.enqueued": stats.enqueued + added, "scan.files": stats.scanned, "scan.skipped": stats.skipped + batchEntries.length - added },
 	);
 	return added;
 }

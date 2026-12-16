@@ -33,14 +33,19 @@ function stop(exitCode: number, signal: NodeJS.Signals = "SIGTERM") {
 
 for (const child of children) {
 	child.on("error", (error) => {
-		console.error("Development process failed to start:", error);
+		console.error("dev_process.start", {
+			"dev_process.result": "failed",
+			"error.message": error.message,
+		});
 		stop(1);
 	});
 	child.on("exit", (code, signal) => {
 		if (!stopping) {
-			console.error(
-				`Development process exited (${signal ?? code ?? "unknown"})`,
-			);
+			console.error("dev_process.exit", {
+				"dev_process.result": "failed",
+				"process.exit_code": code ?? -1,
+				"process.signal": signal ?? "",
+			});
 			stop(code || 1);
 		}
 	});

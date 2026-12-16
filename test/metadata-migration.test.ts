@@ -31,7 +31,7 @@ test("migrates registered metadata without an accessible collection", async () =
 	const { closeThumbKvClient, getThumbKvClient } =
 		await import("../lib/media/thumb-store.ts");
 	try {
-		const { readStoredMetaForFile, writeStoredMetaForFile } =
+		const { readStoredMetaForFile, updateStoredMetaForFile, writeStoredMetaForFile } =
 			await import("../lib/media/file-meta.ts");
 		const { getLegacyMetadataDirectoryKeys, getV2MetadataFileKey } =
 			await import("../lib/media/metadata-dao.ts");
@@ -87,6 +87,44 @@ test("migrates registered metadata without an accessible collection", async () =
 			"unregistered",
 		);
 		assert.notEqual(await client.get(unregisteredKey), null);
+		delete process.env.KV_METADATA_VERSION;
+		const newPath = ["trip", "new.jpg"];
+		await writeStoredMetaForFile(section, newPath, {
+			COMPUTED: {},
+			description: "v2 by default",
+		});
+		assert.equal(
+			JSON.parse((await client.get(getV2MetadataFileKey(section, newPath)))!)
+				.description,
+			"v2 by default",
+		);
+		assert.equal(
+			(await readStoredMetaForFile(section, newPath))?.description,
+			"v2 by default",
+		);
+		await Promise.all(
+			Array.from({ length: 20 }, () =>
+				updateStoredMetaForFile(section, newPath, (current) => ({
+					...(current ?? { COMPUTED: {} }),
+					count: Number(current?.count ?? 0) + 1,
+				})),
+			),
+		);
+		assert.equal((await readStoredMetaForFile(section, newPath))?.count, 20);
+		const racePath = ["legacy-race", "photo.jpg"];
+		const [raceKey] = getLegacyMetadataDirectoryKeys(section, racePath);
+		await client.set(raceKey, JSON.stringify({
+			"photo.jpg": { COMPUTED: {}, description: "before" },
+		}));
+		let legacyWrite: Promise<unknown> | undefined;
+		await updateStoredMetaForFile(section, racePath, (current) => {
+			legacyWrite ??= client.set(raceKey, JSON.stringify({
+				"photo.jpg": { COMPUTED: {}, description: "concurrent edit" },
+			}));
+			return { ...(current ?? { COMPUTED: {} }), count: 1 };
+		});
+		await legacyWrite;
+		assert.equal((await readStoredMetaForFile(section, racePath))?.description, "concurrent edit");
 	} finally {
 		await closeThumbKvClient();
 		redis.kill("SIGTERM");

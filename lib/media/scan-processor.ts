@@ -16,6 +16,7 @@ export function createScanProcessor(
 			const options: ScanCollectionOptions = {
 				collectionInput: job.data.section,
 				folder: job.data.folder,
+				structuredLogs: true,
 				onProgress: async (progress, message) => {
 					await job.updateProgress(progress);
 					await job.log(message);

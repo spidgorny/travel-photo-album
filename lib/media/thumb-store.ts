@@ -9,7 +9,7 @@ import sharp from "sharp";
 import FfmpegCommand from "fluent-ffmpeg";
 import invariant from "tiny-invariant";
 import { createClient } from "redis";
-import { joinSectionPath } from "../media/files.ts";
+import { joinContainedSectionPath } from "../media/files.ts";
 
 export const thumbKvUrl = process.env.THUMB_KV_URL?.trim() || "";
 export const thumbKvPrefix =
@@ -36,7 +36,11 @@ function warnThumbKv(message, error = null) {
 		return;
 	}
 	thumbKvWarningWasShown = true;
-	console.warn("thumb-kvrocks", message, error?.message ?? "");
+	console.warn("thumbnail_store.kvrocks", {
+		"thumbnail_store.result": "failed",
+		"thumbnail_store.reason": message,
+		"error.message": error?.message ?? "",
+	});
 }
 
 function buildThumbHash(sectionName, filePath, variant = `w${thumbnailTargetWidth}-jpeg`) {
@@ -378,8 +382,8 @@ function getDimensionsFromJson(section, filePath) {
 		return null;
 	}
 	try {
-		const fullPath = joinSectionPath(section.thumbPath, filePath);
-		const metaFile = path.posix.join(path.dirname(fullPath), "meta.json");
+		const fullPath = joinContainedSectionPath(section.thumbPath, filePath);
+		const metaFile = joinContainedSectionPath(section.thumbPath, [...filePath.slice(0, -1), "meta.json"]);
 		fs.accessSync(metaFile, fs.constants.F_OK);
 		const dirMeta = JSON.parse(fs.readFileSync(metaFile, "utf8"));
 		const fileMeta = dirMeta[path.basename(fullPath)];
@@ -399,7 +403,7 @@ function getDimensionsFromJson(section, filePath) {
 
 function getDimensionsFromFile(section, filePath) {
 	invariant(section.path, "section.path");
-	const fullPath = joinSectionPath(section.path, filePath);
+	const fullPath = joinContainedSectionPath(section.path, filePath);
 	const dimensions = sizeOf(fs.readFileSync(fullPath));
 	const orientation = dimensions.orientation;
 	const shouldSwapSides = orientation && orientation >= 5 && orientation <= 8;
@@ -413,8 +417,8 @@ function getDimensionsFromFile(section, filePath) {
 
 async function getDominantColor(section, filePath) {
 	if (section.thumbPath) {
-		const jpegThumb = joinSectionPath(section.thumbPath, filePath);
-		const webpThumb = jpegThumb.replace(path.extname(jpegThumb), ".webp");
+		const jpegThumb = getThumbFilePath(section.thumbPath, filePath);
+		const webpThumb = getThumbFilePath(section.thumbPath, filePath, ".webp");
 		for (const candidate of [jpegThumb, webpThumb]) {
 			try {
 				fs.accessSync(candidate, fs.constants.R_OK);
@@ -423,7 +427,7 @@ async function getDominantColor(section, filePath) {
 		}
 	}
 	invariant(section.path, "section.path");
-	return getDominantColorFromFile(joinSectionPath(section.path, filePath));
+	return getDominantColorFromFile(joinContainedSectionPath(section.path, filePath));
 }
 
 async function getDimensionsFromBuffer(buffer) {
@@ -524,7 +528,7 @@ export async function buildGeneratedImageThumb(
 ) {
 	invariant(!isVideoPath(filePath), "buildGeneratedImageThumb only supports image files");
 	invariant(section.path, "section.path");
-	const fullPath = joinSectionPath(section.path, filePath);
+	const fullPath = joinContainedSectionPath(section.path, filePath);
 	const sourceInput = sourceBuffer ?? fullPath;
 	const dimensions = await getImageDimensions(section, filePath, variant, sourceBuffer);
 	const buffer = await sharp(sourceInput)
@@ -543,11 +547,13 @@ export async function buildGeneratedImageThumb(
 }
 
 function getThumbFilePath(thumbRoot, filePath, replaceExt = null) {
-	let thumbPath = joinSectionPath(thumbRoot, filePath);
+	const segments = [...filePath];
 	if (replaceExt) {
-		thumbPath = thumbPath.replace(path.extname(thumbPath), replaceExt);
+		const name = segments.at(-1);
+		if (!name) throw new Error("Thumbnail path is empty");
+		segments[segments.length - 1] = name.slice(0, name.length - path.extname(name).length) + replaceExt;
 	}
-	return thumbPath;
+	return joinContainedSectionPath(thumbRoot, segments);
 }
 
 function getExistingDiskThumb(thumbRoot, filePath, candidates = [null]) {
@@ -657,7 +663,7 @@ async function ensureResizedImageThumb(section, filePath, sourceBuffer = undefin
 		return existing;
 	}
 
-	const largeFile = joinSectionPath(section.path, filePath);
+	const largeFile = joinContainedSectionPath(section.path, filePath);
 	const thumbFile = getThumbFilePath(section.thumbPath, filePath);
 	fs.mkdirSync(path.dirname(thumbFile), { recursive: true });
 	const buffer = await sharp(sourceBuffer ?? largeFile)
@@ -715,7 +721,7 @@ async function ensureVideoThumb(section, filePath) {
 		return existing;
 	}
 
-	const fullPath = joinSectionPath(section.path, filePath);
+	const fullPath = joinContainedSectionPath(section.path, filePath);
 	const thumbPath = getThumbFilePath(section.thumbPath, filePath, ".jpg");
 	fs.mkdirSync(path.dirname(thumbPath), { recursive: true });
 
@@ -751,7 +757,7 @@ async function ensureVideoThumbSet(section, filePath, variant, frameIndex) {
 	}
 
 	invariant(section.path, "section.path");
-	const fullPath = joinSectionPath(section.path, filePath);
+	const fullPath = joinContainedSectionPath(section.path, filePath);
 	const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "travel-photo-album-video-thumbs-"));
 	const width = getTargetWidthForVariant(baseVariant);
 

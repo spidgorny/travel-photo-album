@@ -16,7 +16,11 @@ function warnDescriptionQueue(message: string, error: Error | null = null) {
 		return;
 	}
 	descriptionQueueWarningWasShown = true;
-	console.warn("description-queue", message, error?.message ?? "");
+	console.warn("description_queue.connection", {
+		"description_queue.result": "failed",
+		"description_queue.reason": message,
+		"error.message": error?.message ?? "",
+	});
 }
 
 export function createDescriptionQueueConnection() {
