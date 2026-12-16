@@ -3,5 +3,6 @@
 .next
 node_modules
 data
+models
 kvrocks
 queue

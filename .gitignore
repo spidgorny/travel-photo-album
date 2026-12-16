@@ -33,6 +33,7 @@ yarn-error.log*
 .env
 .idea/
 data/
+models/
 kvrocks/
 redis/
 queue/

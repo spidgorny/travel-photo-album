@@ -29,6 +29,7 @@ services:
       TYPESENSE_PORT: "8108"
       TYPESENSE_API_KEY: change-me-typesense-key
       TYPESENSE_COLLECTION: travel-photo-album-media
+      SIGLIP_URL: ${NEXTJS_SIGLIP_URL:-http://siglip:8091}
     restart: unless-stopped
     volumes:
       - ./data:/app/data
@@ -146,6 +147,58 @@ services:
       timeout: 5s
       retries: 24
       start_period: 10s
+
+  siglip:
+    profiles: ["visual"]
+    build:
+      context: .
+      dockerfile: docker/siglip/Dockerfile
+    environment:
+      SIGLIP_MODEL_PATH: /models/siglip2
+      SIGLIP_MODEL_REVISION: ${SIGLIP_MODEL_REVISION:-}
+      SIGLIP_THREADS: ${SIGLIP_THREADS:-2}
+    ports:
+      - "127.0.0.1:8091:8091"
+    volumes:
+      - type: bind
+        source: ${SIGLIP_MODEL_HOST_PATH:-./models/siglip2}
+        target: /models/siglip2
+        read_only: true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+
+  visual-indexer:
+    profiles: ["visual"]
+    build:
+      context: .
+      dockerfile: docker/worker/Dockerfile
+    env_file:
+      - .env
+    environment:
+      THUMB_KV_URL: redis://kvrocks:6666
+      TYPESENSE_HOST: typesense
+      TYPESENSE_PORT: "8108"
+      TYPESENSE_PROTOCOL: http
+      TYPESENSE_API_KEY: ${TYPESENSE_API_KEY:-change-me-typesense-key}
+      SIGLIP_URL: http://siglip:8091
+      THUMB_TARGET_WIDTH: ${THUMB_TARGET_WIDTH:-256}
+    depends_on:
+      kvrocks:
+        condition: service_healthy
+      typesense:
+        condition: service_healthy
+      siglip:
+        condition: service_healthy
+    volumes:
+      - type: bind
+        source: ${MEDIA_ROOT_HOST_PATH:-/Volumes/photo}
+        target: ${MEDIA_ROOT_CONTAINER_PATH:-/media/nas/photo}
+        read_only: true
+    command: ["yarn", "index:visual"]
 
   media-worker:
     build:

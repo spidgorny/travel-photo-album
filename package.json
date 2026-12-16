@@ -15,6 +15,7 @@
 		"index:geolocation": "tsx scripts/index-geolocation.ts",
 		"index:phash": "tsx scripts/index-phash.ts",
 		"index:search": "tsx scripts/index-search.ts",
+		"index:visual": "tsx scripts/index-visual.ts",
 		"warmup:thumbs": "tsx scripts/warmup-thumbnails.ts",
 		"benchmark:thumbs": "tsx scripts/benchmark-kv-thumbs.ts",
 		"descriptions:list": "tsx scripts/list-descriptions.ts",

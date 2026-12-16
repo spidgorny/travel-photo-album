@@ -15,6 +15,7 @@ interface AppHeaderProps {
 	contextLabel: string;
 	contextValue: string;
 	initialSearchQuery?: string;
+	searchMode?: "captions" | "visual";
 }
 
 export function AppHeader({
@@ -24,6 +25,7 @@ export function AppHeader({
 	contextLabel,
 	contextValue,
 	initialSearchQuery = "",
+	searchMode = "captions",
 }: AppHeaderProps) {
 	const router = useRouter();
 	const [isInfoOpen, setIsInfoOpen] = useState(false);
@@ -110,6 +112,7 @@ export function AppHeader({
 							action="/search"
 							className="min-w-0 rounded-2xl border border-white/10 bg-slate-950/35 px-4 py-3 lg:w-1/2"
 						>
+							{searchMode === "visual" ? <input type="hidden" name="mode" value="visual" /> : null}
 							<div className="flex items-end gap-2">
 								<label className="min-w-0 flex-1">
 									<div className="text-xs uppercase tracking-[0.2em] text-slate-400">

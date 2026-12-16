@@ -9,18 +9,20 @@ import { buildApiPath } from "./url-paths";
 interface SearchResultPreviewGridProps {
 	sectionName: string;
 	previewFiles: string[];
+	matchingFiles?: string[];
 }
 
 export function SearchResultPreviewGrid({
 	sectionName,
 	previewFiles,
+	matchingFiles,
 }: SearchResultPreviewGridProps) {
 	const [currentIndex, setCurrentIndex] = useState(0);
 	const [isOpen, setIsOpen] = useState(false);
 
 	const photos = useMemo<GalleryPhoto[]>(
 		() =>
-			previewFiles.map((previewFile) => {
+			(matchingFiles ?? previewFiles).map((previewFile) => {
 				const fileName = previewFile.split("/").at(-1) ?? previewFile;
 				const src = buildApiPath("/api/photo", sectionName, previewFile);
 				return {
@@ -38,13 +40,13 @@ export function SearchResultPreviewGrid({
 					title: fileName,
 				};
 			}),
-		[previewFiles, sectionName],
+		[matchingFiles, previewFiles, sectionName],
 	);
 
 	return (
 		<>
 			<div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-				{photos.map((photo, index) => (
+				{photos.slice(0, previewFiles.length).map((photo, index) => (
 					<button
 						key={photo.key}
 						type="button"

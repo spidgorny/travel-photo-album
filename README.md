@@ -431,6 +431,44 @@ The application indexes and searches metadata using Typesense.
 Set `SEARCH_INDEX_INTERVAL_SECONDS` in `.env` to change the schedule. The default is `3600`
 seconds (once per hour).
 
+### Experimental SigLIP 2 visual search
+
+Visual search is separate from captions, people and locations. It uses
+`google/siglip2-base-patch16-224` image and text embeddings in a separate
+Typesense vector collection. Nothing is downloaded by the application: place
+the complete model and processor files in a local directory first, then set
+`SIGLIP_MODEL_HOST_PATH` and `SIGLIP_MODEL_REVISION` in `.env`. Use the exact
+checkpoint revision as the latter. The directory must contain actual files,
+not cache symlinks pointing outside the mounted directory. The service fingerprints the local model
+and processor files, so changing them creates a different vector collection.
+Old collections are retained and require manual administration.
+
+Start the optional CPU inference service and run the independent indexer:
+
+```bash
+docker compose --profile visual up -d siglip
+docker compose --profile visual run --rm visual-indexer yarn index:visual --section "collection-name" --limit 200
+```
+
+The default limit is 200 discovered media files, not a random sample. Choose
+sections deliberately for a representative evaluation. Use `--all` instead of
+`--limit` only when ready to process a whole section. Repeated runs skip
+unchanged thumbnails; they never delete old vectors. The indexer reads stored
+Kvrocks or disk thumbnails, not original image pixels, and reports missing
+thumbnails. Disk thumbnail paths must also be mounted into the indexer container
+if they are outside the configured media bind. Videos use the existing default thumbnail frame. The actual
+thumbnail size and coverage depend on the previously generated variants.
+
+Use the **Visual similarity** switch on `/search`; the existing caption search
+remains the default. Visual results group the top 250 retrieved thumbnails by
+folder and day, ordered by the best match; their counts are only within that
+retrieved set. Preview images are matches, while **Open full day** opens the
+unfiltered day. Search requires the same model files and revision as indexing.
+The model, CPU performance and search quality have not been benchmarked here.
+For a comparison, use the same representative sample and manually judged
+queries for both modes; record precision/recall at 10, latency, throughput,
+memory, missing thumbnails and index size.
+
 ## Validation
 
 Use these commands to validate changes:

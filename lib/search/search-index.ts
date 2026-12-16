@@ -26,6 +26,7 @@ export interface SearchResultGroup {
 	count: number;
 	matchingFileCount: number;
 	previewFiles: string[];
+	matchingFiles?: string[];
 	locations: string[];
 }
 
