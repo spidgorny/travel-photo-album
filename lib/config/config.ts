@@ -91,8 +91,33 @@ function getPathCandidates(section: RawConfigSection, pathKey?: SectionPathKey) 
 }
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
-const configPath = path.join(moduleDir, "..", "config.json");
-const rawConfig = JSON.parse(fs.readFileSync(configPath, "utf8")) as AppConfig;
+
+function loadRawConfig(): AppConfig {
+	// Resolve config.json relative to the repo root, which is two levels up from
+	// lib/config/. process.cwd() is the fallback for bundled/production runs
+	// (e.g. `next start` in Docker, where config.json is mounted into the cwd).
+	const candidates = [
+		path.join(moduleDir, "..", "..", "config.json"), // lib/config → repo root
+		path.join(moduleDir, "..", "config.json"), // legacy lib/ layout
+		path.join(process.cwd(), "config.json"), // cwd (docker / next start)
+	];
+
+	for (const candidate of candidates) {
+		try {
+			// config.json is provided at runtime (repo root or mounted in Docker),
+			// so opt out of build-time tracing of this dynamic path.
+			return JSON.parse(
+				fs.readFileSync(/*turbopackIgnore: true*/ candidate, "utf8"),
+			) as AppConfig;
+		} catch {
+			// try the next candidate
+		}
+	}
+
+	throw new Error(`Unable to read config.json (tried: ${candidates.join(", ")})`);
+}
+
+const rawConfig = loadRawConfig();
 
 export function resolveSection(section: RawConfigSection): ConfigSection {
 	const pathKey = getRuntimePathKey();
