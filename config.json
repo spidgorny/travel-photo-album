@@ -5,6 +5,10 @@
       "winPath": "c:/"
     },
     {
+      "name": "mac-pictures",
+      "winPath": "/Users/depidsvy/Pictures"
+    },
+    {
       "name": "p-digital-photo",
       "dockerPath": "/media/nas/photo/Digital Photo",
       "linuxPath": "/media/nas/photo/Digital Photo",
