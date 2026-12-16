@@ -11,8 +11,9 @@ export async function searchLibrary(
 	sections: SearchSection[],
 	query: string,
 	limit?: number,
+	page?: number,
 ): Promise<SearchResultGroup[]> {
-	return await searchIndexedLibraryFromIndex(query, sections, limit);
+	return await searchIndexedLibraryFromIndex(query, sections, limit, page);
 }
 
 export async function getMatchingFilesForFolder(

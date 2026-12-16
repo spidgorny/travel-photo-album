@@ -68,13 +68,15 @@ export async function filterFilesBySearchQuery<
 export async function searchPhotoLibrary(
 	sections: SearchSection[],
 	query: string,
+	limit?: number,
+	page?: number,
 ): Promise<SearchResultGroup[]> {
 	const searchQuery = normalizeSearchQuery(query);
 	if (!searchQuery) {
 		return [];
 	}
 
-	return searchLibrary(sections, searchQuery);
+	return searchLibrary(sections, searchQuery, limit, page);
 }
 
 function getFileSearchTerms(fileMeta: StoredDirectoryMetaEntry | null | undefined) {

@@ -48,11 +48,11 @@ Other findings, interpreted for the local-only deployment:
 
 ## High: data integrity and scale
 
-- **Kvrocks folder listings have no TTL.** This is acceptable for the mostly read-only source archive; expiration is not needed just to keep stable entries fresh. Recursive folder scans provide an explicit refresh and reject an unexpectedly empty root when it has a cached listing. They do not delete orphan blobs or metadata. Separate remaining concerns are that keys are `section.name + path`, so duplicate names or `:` in a name collide across sections, and only `ctime` round-trips (mtime-derived dates shift).
-- **Directory-blob metadata is a race.** `writeStoredMetaForFile()` reads the folder's whole `meta.json`/KV blob, mutates one key, rewrites it — with worker concurrency 2. Two jobs in the same folder silently lose updates, and indexing *n* files in a folder costs O(n²) full-blob writes.
+- **Folder listings:** no TTL is needed for the mostly read-only archive; explicit scans refresh them. New keys encode the section name and folder as a tuple, duplicate section names are rejected, and legacy keys are read only when unambiguous. Scans store both ctime and mtime; existing cached entries need a rescan to acquire missing timestamps.
+- **Directory-blob metadata remains a scale and concurrency risk.** Kvrocks writers now compare and atomically replace all observed aliases, retrying on concurrent changes; geolocation indexing detects conflicting writes to the key it updates. This protects different-file updates between those atomic directory writers, but same-file stale updates, divergent aliases (including during geolocation indexing), older writers and disk-backed cross-process writes can still overwrite changes. Whole-directory rewrites remain O(n²); a coordinated per-file migration is still needed.
 - **Occasional source deletions need conservative reconciliation.** Stale thumbnail and metadata entries can remain in Kvrocks after a file is removed. Add a per-section cleanup only after a complete successful scan confirms the source is absent; first verify the configured NAS root is mounted, exists, and is readable. If a root is unavailable, enumeration fails, or the result is suspiciously empty, skip deletion for that section. Never interpret a failed scan as an empty library or flush/expire the whole Kvrocks database. Typesense reindexing already prunes documents per section.
-- **Search silently returns empty** when `TYPESENSE_*` is unset or the index is missing (`searchIndexedLibrary` returns `[]`), while the day-filter path has a local metadata fallback. No error, no hint, capped at 200 groups with no pagination.
-- **Ollama has no timeout** (`lib/media/image-description.ts:71`): a hung request occupies a concurrency slot indefinitely; failures are swallowed, so a transient outage leaves descriptions blank until the next full scan re-queues them.
+- **Search:** missing configuration or collections now produce an actionable message, and grouped results are paginated across sections. The day-filter path retains its local metadata fallback.
+- **Ollama:** caption requests time out after ten minutes, and generation failures propagate to BullMQ for retries.
 
 ## Medium: hygiene
 
@@ -74,11 +74,11 @@ Other findings, interpreted for the local-only deployment:
 
 ### Sprint 2 — truth in the index (1–2 weeks)
 
-- [ ] Folder cache: keep long-lived entries for the mostly read-only archive; key on section *path* and store mtime. Use an explicit refresh when needed rather than TTL-based invalidation.
+- [x] Folder cache: keep long-lived entries, disambiguate section/folder keys and store both timestamps. Use explicit refresh rather than TTL-based invalidation.
 - [ ] Replace directory-blob metadata with per-file keys (`meta:v1:<section>:<path>`) plus a directory index; migrate with a script in the style of `migrate-thumb-keys.ts`.
 - [ ] Safe orphan cleanup: reconcile per section after a complete successful scan of an accessible NAS root, deleting only entries confirmed absent. Abort cleanup on mount/access/enumeration errors or suspiciously empty results; never expire or flush the whole Kvrocks database.
-- [ ] Ollama: `AbortSignal.timeout`, surface failures to the queue so retries act, cap description length, reindex Typesense after PATCH.
-- [ ] Search: fail loudly when Typesense is unconfigured, paginate results, add a "rebuild index" action to the queues dashboard.
+- [ ] Ollama: requests time out and failures reach queue retries; consider a description length cap and verify Typesense reindexing after PATCH separately.
+- [ ] Search: missing configuration and indexes are reported and results are paginated; a "rebuild index" action on the queues dashboard remains optional.
 
 ### Sprint 3 — make it maintainable
 

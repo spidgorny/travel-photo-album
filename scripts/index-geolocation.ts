@@ -11,6 +11,7 @@ import {
 	geocodeGpsCoordinates,
 	normalizeStoredGps,
 } from "../lib/media/file-meta.ts";
+import { compareAndSetMetaBlobs } from "../lib/media/meta-cas.ts";
 
 async function main() {
 	const { force } = parseArgs(process.argv.slice(2));
@@ -114,7 +115,9 @@ async function main() {
 				continue;
 			}
 
-			await client.set(key, JSON.stringify(parsed));
+			if (!(await compareAndSetMetaBlobs(client, [key], [raw], JSON.stringify(parsed)))) {
+				throw new Error(`Metadata changed while indexing ${key}; rerun geolocation indexing`);
+			}
 			updatedKeys += 1;
 			console.log(`updated ${key}`);
 		}

@@ -128,6 +128,8 @@ const IMPORT_BATCH_SIZE = 500;
 const PAGE_SIZE = 250;
 const DEFAULT_GROUP_LIMIT = 200;
 
+export class SearchIndexUnavailableError extends Error {}
+
 class TypesenseHttpError extends Error {
 	status: number;
 	body: string;
@@ -1117,6 +1119,7 @@ export async function searchIndexedLibrary(
 	query: string,
 	sections: SearchSection[],
 	limit = DEFAULT_GROUP_LIMIT,
+	page = 1,
 ): Promise<SearchResultGroup[]> {
 	const normalizedQuery = normalizeQuery(query);
 	if (!normalizedQuery) {
@@ -1124,61 +1127,44 @@ export async function searchIndexedLibrary(
 	}
 
 	const typesense = getTypesenseConfig();
-	if (!typesense || !(await searchIndexExists())) {
-		return [];
+	if (!typesense) {
+		throw new SearchIndexUnavailableError("Search is not configured. Configure Typesense to search the library.");
+	}
+	if (!(await searchIndexExists())) {
+		throw new SearchIndexUnavailableError("The search index is missing. Run the search indexer to rebuild it.");
+	}
+	if (!sections.length) return [];
+	if (!Number.isSafeInteger(limit) || limit < 1 || limit > PAGE_SIZE || !Number.isSafeInteger(page) || page < 1) {
+		throw new RangeError("Invalid search page or page size");
 	}
 
-	const groupedMatches = (
-		await Promise.all(
-			sections.map(async (section) => {
-				const response = await searchCollection<Record<string, unknown>>(
-					typesense.entriesCollection,
-					{
-						...getEntrySearchParams(normalizedQuery),
-						filter_by: `section_id:=${section.id}`,
-						group_by: "group_key",
-						group_limit: "1",
-						sort_by: "date:desc,section_name:asc,folder:asc",
-						per_page: String(limit),
-						page: "1",
-					},
-				);
-
-				return (
-					response.grouped_hits
-						?.map((group) => {
-							const entry = fromTypesenseEntryDocument(
-								(group.hits?.[0]?.document || {}) as Record<string, unknown>,
-							);
-							if (!entry) {
-								return null;
-							}
-
-							return {
-								entry,
-								matchingFileCount: Number(group.found || group.hits?.length || 0),
-							};
-						})
-						.filter(
-							(
-								match,
-							): match is {
-								entry: SearchEntryDocument;
-								matchingFileCount: number;
-							} => Boolean(match),
-						) || []
-				);
-			}),
-		)
-	)
-		.flat()
-		.sort(
-			(left, right) =>
-				right.entry.date.localeCompare(left.entry.date) ||
-				left.entry.sectionName.localeCompare(right.entry.sectionName) ||
-				left.entry.folder.localeCompare(right.entry.folder),
-		)
-		.slice(0, limit);
+	const response = await searchCollection<Record<string, unknown>>(
+		typesense.entriesCollection,
+		{
+			...getEntrySearchParams(normalizedQuery),
+			filter_by: `section_id:=[${sections.map((section) => section.id).join(",")}]`,
+			group_by: "group_key",
+			group_limit: "1",
+			sort_by: "date:desc,section_name:asc,folder:asc",
+			per_page: String(limit),
+			page: String(page),
+		},
+	);
+	const groupedMatches = response.grouped_hits
+		?.map((group) => {
+			const entry = fromTypesenseEntryDocument(
+				(group.hits?.[0]?.document || {}) as Record<string, unknown>,
+			);
+			if (!entry) return null;
+			return {
+				entry,
+				matchingFileCount: Number(group.found || group.hits?.length || 0),
+			};
+		})
+		.filter(
+			(match): match is { entry: SearchEntryDocument; matchingFileCount: number } =>
+				Boolean(match),
+		) || [];
 
 	const groupDocuments = new Map(
 		(

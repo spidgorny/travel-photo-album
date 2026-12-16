@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import type { PathLike, StatOptions } from "node:fs";
 import fs from "node:fs/promises";
 import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -56,6 +57,7 @@ test("scans only a safe subtree, deduplicates active scans, and tracks processes
 		await mkdir(path.join(root, "02", "nested"), { recursive: true });
 		await mkdir(path.join(root, "03"));
 		await writeFile(path.join(root, "02", "one.jpg"), "image");
+		await fs.utimes(path.join(root, "02", "one.jpg"), new Date("2001-02-03T04:05:06Z"), new Date("2001-02-03T04:05:06Z"));
 		await writeFile(path.join(root, "02", "nested", "two.mp4"), "video");
 		await writeFile(path.join(root, "02", ".hidden.jpg"), "hidden");
 		await writeFile(path.join(root, "02", "note.txt"), "not media");
@@ -82,12 +84,15 @@ test("scans only a safe subtree, deduplicates active scans, and tracks processes
 			await import("../lib/media/scan-queue.ts");
 		const { closeThumbKvClient, hasStoredSectionThumb, storeThumb } =
 			await import("../lib/media/thumb-store.ts");
-		const { readStoredMetaForFile, writeStoredMetaForFile } =
+		const { getStoredMetaDirectoryKeys, readStoredMetaDirectory, readStoredMetaForFile, writeStoredMetaForFile } =
 			await import("../lib/media/file-meta.ts");
+		const { compareAndSetMetaBlobs } = await import("../lib/media/meta-cas.ts");
 		const { getEnsureSectionThumbVariant } =
 			await import("../lib/media/media-worker.ts");
 		const { storeFolderListing, readStoredFolderListing } =
 			await import("../lib/media/folder-store.ts");
+		const { getFilteredFiles, getFilesWithOptionalDates } =
+			await import("../lib/media/files.ts");
 		const { createProcessReporter, getTrackedProcesses, closeProcessRegistry } =
 			await import("../lib/system/process-registry.ts");
 		cleanup = async () =>
@@ -217,6 +222,26 @@ test("scans only a safe subtree, deduplicates active scans, and tracks processes
 			skipped: 1,
 		});
 		assert.equal((await media.getJobCounts("waiting")).waiting, 2);
+		const cachedPhoto = (await readStoredFolderListing(section, ["02"]))?.find((entry) => entry.path === "one.jpg");
+		const photoStats = await fs.lstat(path.join(root, "02", "one.jpg"));
+		assert.equal(cachedPhoto?.stats.ctime?.getTime(), photoStats.ctime.getTime());
+		assert.equal(cachedPhoto?.stats.mtime?.getTime(), photoStats.mtime.getTime());
+		assert.equal(
+			(await getFilesWithOptionalDates(section, ["02"], { kvOnly: true }))?.find((entry) => entry.path === "one.jpg")?.date?.getTime(),
+			photoStats.ctime.getTime(),
+		);
+		await storeFolderListing(
+			section,
+			["mtime-only"],
+			[{ name: "photo.jpg", isDirectory: () => false, mtime: new Date("2001-02-03T04:05:06Z") }],
+			{ strict: true },
+		);
+		assert.equal(
+			(await getFilesWithOptionalDates(section, ["mtime-only"], { kvOnly: true }))?.[0]?.date?.toISOString(),
+			"2001-02-03T04:05:06.000Z",
+		);
+		const rootListing = await getFilteredFiles(section, []);
+		assert.deepEqual(rootListing?.map((entry) => entry.path), ["02", "03"]);
 		assert.equal(
 			(await getScanRecords(scans)).find((scan) => scan.id === first.id)?.state,
 			"completed",
@@ -285,6 +310,25 @@ test("scans only a safe subtree, deduplicates active scans, and tracks processes
 				?.description,
 			"Disk metadata",
 		);
+		const concurrentSection = { name: "concurrent", path: root };
+		const concurrentPaths = Array.from({ length: 20 }, (_, index) => ["parallel", `${index}.jpg`]);
+		await Promise.all(concurrentPaths.map((filePath, index) =>
+			writeStoredMetaForFile(concurrentSection, filePath, { COMPUTED: { Width: index + 1 } }),
+		));
+		const concurrentMeta = await readStoredMetaDirectory(concurrentSection, concurrentPaths[0]);
+		assert.equal(Object.keys(concurrentMeta).length, concurrentPaths.length);
+		for (const [index, filePath] of concurrentPaths.entries()) {
+			assert.equal(concurrentMeta[filePath[1]]?.COMPUTED?.Width, index + 1);
+		}
+		const metaKey = getStoredMetaDirectoryKeys(concurrentSection, concurrentPaths[0])[0];
+		const oldValue = await client.get(metaKey);
+		assert(oldValue);
+		await writeStoredMetaForFile(concurrentSection, ["parallel", "new.jpg"], { COMPUTED: {} });
+		const { getThumbKvClient } = await import("../lib/media/thumb-store.ts");
+		const kvClient = await getThumbKvClient();
+		assert(kvClient);
+		assert.equal(await compareAndSetMetaBlobs(kvClient, [metaKey], [oldValue], "{}"), false);
+		assert((await readStoredMetaDirectory(concurrentSection, concurrentPaths[0]))["new.jpg"]);
 		const rescan = await scanCollection({
 			collectionInput: "test",
 			folder: ["02"],
@@ -373,6 +417,25 @@ test("scans only a safe subtree, deduplicates active scans, and tracks processes
 			/EIO/,
 		);
 		mockedReaddir.mock.restore();
+		await mkdir(path.join(root, "02", "discovered"));
+		const originalLstat = fs.lstat;
+		const mockedLstat = t.mock.method(fs, "lstat");
+		mockedLstat.mock.mockImplementation((async (file: PathLike, options?: StatOptions) => {
+			if (file === path.join(root, "02", "blocked")) {
+				throw Object.assign(new Error("EPERM: permission denied"), { code: "EPERM" });
+			}
+			return Reflect.apply(originalLstat, fs, [file, options]);
+		}) as typeof fs.lstat);
+		const statPartial = await scanCollection({
+			collectionInput: "test",
+			folder: ["02"],
+			sectionOverride: section,
+			sectionIdOverride: 0,
+		});
+		assert.equal(statPartial.inaccessibleDirectories, 1);
+		assert(statPartial.files > 0);
+		assert((await readStoredFolderListing(section, ["02"]))?.some((entry) => entry.path === "discovered"));
+		mockedLstat.mock.restore();
 		await storeFolderListing(
 			section,
 			[],

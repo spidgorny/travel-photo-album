@@ -4,7 +4,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SWRConfig } from "swr";
 import { InfoSidebar } from "../app/_components/info-sidebar";
-import { buildFolderListingKey } from "../lib/media/folder-store";
+import { buildFolderListingKey, buildLegacyFolderListingKey } from "../lib/media/folder-store";
+import { assertUniqueSectionNames } from "../lib/config/config";
 import { inspectCachedFileEntries } from "../lib/system/storage-info";
 
 test("cached file count follows visible folder listings and reports missing ones", async () => {
@@ -56,6 +57,24 @@ test("invalid cached listings are reported as unavailable", async (t) => {
 	);
 	assert.deepEqual(result, { files: 0, missingListings: 1 });
 	assert.equal(warn.mock.callCount(), 1);
+});
+
+test("folder cache keys avoid delimiter collisions and reject duplicate section names", () => {
+	assert.notEqual(buildFolderListingKey("a:b", ""), buildFolderListingKey("a", "b"));
+	assert.throws(() => assertUniqueSectionNames([{ name: "same" }, { name: "same" }]), /Duplicate collection name/);
+});
+
+test("storage counts use legacy listings only when their identity is unambiguous", async () => {
+	const values = new Map([
+		[buildLegacyFolderListingKey("safe", ""), JSON.stringify([{ path: "old.jpg", isDir: false }])],
+		[buildLegacyFolderListingKey("a:b", ""), JSON.stringify([{ path: "ambiguous.jpg", isDir: false }])],
+		[buildFolderListingKey("a", ""), JSON.stringify([{ path: "b", isDir: true }])],
+	]);
+	const result = await inspectCachedFileEntries(
+		{ mGet: async (keys) => keys.map((key) => values.get(key) ?? null) },
+		[{ name: "safe" }, { name: "a" }, { name: "a:b" }],
+	);
+	assert.deepEqual(result, { files: 1, missingListings: 2 });
 });
 
 function renderOverview(cachedFileEntries: number | null) {

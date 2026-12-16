@@ -1,5 +1,5 @@
 import { getConfig, type ConfigSection } from "../config/config";
-import { buildFolderListingKey } from "../media/folder-store";
+import { buildFolderListingKey, buildLegacyFolderListingKey, isLegacyFolderListingUnambiguous } from "../media/folder-store";
 import {
 	getThumbKvClient,
 	thumbKvPrefix,
@@ -97,12 +97,20 @@ export async function inspectCachedFileEntries(
 			buildFolderListingKey(section.name, folder),
 		);
 		const payloads = await client.mGet(keys);
+		const legacyKeys = batch.map(({ section, folder }, index) =>
+			payloads[index] === null && isLegacyFolderListingUnambiguous(section.name, folder, sections)
+				? buildLegacyFolderListingKey(section.name, folder)
+				: null,
+		);
+		const legacyKeyList = legacyKeys.filter((key): key is string => key !== null);
+		const legacyPayloads = legacyKeyList.length ? await client.mGet(legacyKeyList) : [];
+		let legacyIndex = 0;
 		for (let index = 0; index < batch.length; index++) {
 			const { section, folder } = batch[index];
 			const key = keys[index];
 			if (visited.has(key)) continue;
 			visited.add(key);
-			const raw = payloads[index];
+			const raw = legacyKeys[index] === null ? payloads[index] : legacyPayloads[legacyIndex++];
 			if (raw === null) {
 				missingListings++;
 				continue;

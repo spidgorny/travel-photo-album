@@ -9,6 +9,7 @@ import invariant from "tiny-invariant";
 import type { ConfigSection } from "../config/config.ts";
 import { formatDayKey, getFileDate, joinSectionPath, parseDayKey } from "../media/files.ts";
 import { getThumbKvClient, thumbKvPrefix } from "../media/thumb-store.ts";
+import { compareAndSetMetaBlobs } from "./meta-cas.ts";
 import type {
 	FileGpsCoordinates,
 	FileLocationLabel,
@@ -192,13 +193,18 @@ export async function writeStoredMetaForFile(
 	filePath: string[],
 	metaEntry: StoredDirectoryMetaEntry,
 ) {
-	const metaData = await readStoredMetaDirectory(section, filePath);
 	const baseName = path.basename(filePath.join("/"));
-	metaData[baseName] = stripStoredFaceFields(metaEntry);
 
 	if (section.thumbPath) {
 		const metaFile = getMetaFilePath(section, filePath);
 		fs.mkdirSync(path.dirname(metaFile), { recursive: true });
+		let metaData: DirectoryMetaData = {};
+		try {
+			metaData = JSON.parse(fs.readFileSync(metaFile, "utf8")) as DirectoryMetaData;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		}
+		metaData[baseName] = stripStoredFaceFields(metaEntry);
 		fs.writeFileSync(metaFile, JSON.stringify(metaData, null, 2));
 		return { metaFile, baseName };
 	}
@@ -206,9 +212,20 @@ export async function writeStoredMetaForFile(
 	const client = await getThumbKvClient();
 	invariant(client, "thumb KV is required to store metadata for sections without thumbPath");
 	const metaKeys = getStoredMetaDirectoryKeys(section, filePath);
-	for (const metaKey of metaKeys) {
-		await client.set(metaKey, JSON.stringify(metaData));
+	let updated = false;
+	for (let attempt = 0; attempt < 100; attempt++) {
+		const previous: (string | null)[] = await client.mGet(metaKeys);
+		const metaData: DirectoryMetaData = {};
+		for (const raw of [...previous].reverse()) {
+			if (raw !== null) Object.assign(metaData, JSON.parse(raw) as DirectoryMetaData);
+		}
+		metaData[baseName] = stripStoredFaceFields(metaEntry);
+		if (await compareAndSetMetaBlobs(client, metaKeys, previous, JSON.stringify(metaData))) {
+			updated = true;
+			break;
+		}
 	}
+	if (!updated) throw new Error("Metadata update conflicted repeatedly; retry the job");
 	for (const registryKey of getSearchRegistryKeys(section)) {
 		await client.sAdd(registryKey, filePath.join("/"));
 	}

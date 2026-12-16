@@ -1,6 +1,7 @@
 // @ts-nocheck
 import "../lib/system/load-env.ts";
 import { randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
 import path from "path";
 import process from "process";
 import { pathToFileURL } from "url";
@@ -32,6 +33,7 @@ import {
 	storeFolderListing,
 } from "../lib/media/folder-store.ts";
 import { getSectionById, getSectionIndex } from "../lib/api/api-route.ts";
+import { joinSectionPath } from "../lib/media/files.ts";
 import {
 	hasExifOrientationTransform,
 	normalizeStoredDescription,
@@ -216,7 +218,7 @@ export async function scanCollection({
 				reportProgress(`Scanning ${directory.join("/") || section.name}`),
 			async (directory, error) => {
 				scanStats.inaccessibleDirectories += 1;
-				const message = `Skipped inaccessible folder ${directory.join("/")}: ${error.message}`;
+				const message = `Skipped inaccessible path ${directory.join("/")}: ${error.message}`;
 				console.warn(message);
 				await reportProgress(message, true);
 			},
@@ -250,7 +252,7 @@ export async function scanCollection({
 			`Queued ${enqueued} warmup jobs (${skipped} skipped) in ${formatDuration(Date.now() - startedAt)}`,
 		);
 		const warning = scanStats.inaccessibleDirectories
-			? ` ${scanStats.inaccessibleDirectories} inaccessible folder(s); check scan logs.`
+			? ` ${scanStats.inaccessibleDirectories} inaccessible path(s); check scan logs.`
 			: "";
 		await reportProgress(
 			`Discovery and enqueue complete; downstream jobs may still be running.${warning}`,
@@ -286,7 +288,7 @@ async function main() {
 		});
 		await reporter.finish(
 			"completed",
-			`Discovery complete: ${result.files} files, ${result.enqueued} enqueued, ${result.inaccessibleDirectories} inaccessible folder(s); downstream jobs may still be running.`,
+			`Discovery complete: ${result.files} files, ${result.enqueued} enqueued, ${result.inaccessibleDirectories} inaccessible path(s); downstream jobs may still be running.`,
 		);
 	} catch (error) {
 		await reporter.finish(
@@ -382,11 +384,40 @@ async function scanCollectionFiles(
 	scanStats.directories += 1;
 	await onDirectory(rootSegments);
 
-	await storeFolderListing(section, rootSegments, boundedEntries, {
+	const cachedEntries = [];
+	const inaccessibleEntries = new Set();
+	for (let offset = 0; offset < boundedEntries.length; offset += 64) {
+		const batch = boundedEntries.slice(offset, offset + 64);
+		cachedEntries.push(
+			...(await Promise.all(batch.map(async (entry) => {
+				try {
+					const stats = await fs.lstat(joinSectionPath(section.path, [...rootSegments, entry.name]));
+					return { name: entry.name, isDirectory: () => entry.isDirectory(), ctime: stats.ctime, mtime: stats.mtime };
+				} catch (error) {
+					if (error?.code !== "EPERM" && error?.code !== "EACCES") throw error;
+					inaccessibleEntries.add(entry.name);
+					await onInaccessible([...rootSegments, entry.name], error);
+					return { name: entry.name, isDirectory: () => entry.isDirectory(), ctime: null, mtime: null };
+				}
+			}))),
+		);
+	}
+	if (inaccessibleEntries.size) {
+		const previousEntries = await readStoredFolderListing(section, rootSegments);
+		const previousByName = new Map(previousEntries?.map((entry) => [entry.path, entry]) ?? []);
+		for (const entry of cachedEntries) {
+			if (!inaccessibleEntries.has(entry.name)) continue;
+			const previous = previousByName.get(entry.name);
+			entry.ctime = previous?.stats.ctime ?? null;
+			entry.mtime = previous?.stats.mtime ?? null;
+		}
+	}
+	await storeFolderListing(section, rootSegments, cachedEntries, {
 		strict: Boolean(process.env.THUMB_KV_URL?.trim()),
 	});
 
 	for (const entry of boundedEntries) {
+		if (inaccessibleEntries.has(entry.name)) continue;
 		const nextPath = [...rootSegments, entry.name];
 		if (entry.isDirectory()) {
 			await scanCollectionFiles(

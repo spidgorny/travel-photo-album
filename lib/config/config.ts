@@ -140,6 +140,16 @@ export function resolveSection(section: RawConfigSection): ConfigSection {
 	};
 }
 
+export function assertUniqueSectionNames(sections: RawConfigSection[]) {
+	const seen = new Set<string>();
+	for (const section of sections) {
+		if (seen.has(section.name)) {
+			throw new Error(`Duplicate collection name: ${section.name}`);
+		}
+		seen.add(section.name);
+	}
+}
+
 let cachedContent: string | undefined;
 let cachedConfig: AppConfig | undefined;
 
@@ -153,6 +163,7 @@ export function getConfig(): AppConfig {
 	const rawSections = Array.isArray(rawConfig?.sections)
 		? rawConfig.sections
 		: [];
+	assertUniqueSectionNames(rawSections);
 	const config: AppConfig = {
 		...rawConfig,
 		sections: rawSections.map((section) => resolveSection(section)),

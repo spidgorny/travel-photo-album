@@ -84,6 +84,23 @@ test("description jobs fail rather than succeeding without a caption", async (t)
 			),
 			/empty description/,
 		);
+		const timeout = t.mock.method(AbortSignal, "timeout", () => {
+			const controller = new AbortController();
+			setTimeout(() => controller.abort(new Error("caption request timed out")), 5);
+			return controller.signal;
+		});
+		fetchMock.mock.mockImplementation(async (_input, init) => {
+			const signal = init?.signal;
+			assert(signal);
+			return await new Promise<Response>((_resolve, reject) => {
+				signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+			});
+		});
+		await assert.rejects(
+			processDescriptionJob(descriptionWorkerJobNames.generateImageDescription, payload),
+			/caption request timed out/,
+		);
+		assert.equal(timeout.mock.calls[0].arguments[0], 600_000);
 		assert.equal(
 			(await readStoredMetaForFile(section, filePath))?.description,
 			undefined,

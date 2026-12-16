@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { getConfig } from "../../lib/config/config";
 import { searchPhotoLibrary } from "../../lib/search/search";
+import { SearchIndexUnavailableError } from "../../lib/search/search-index";
 import { AppHeader } from "../_components/app-header";
 import { SearchResultPreviewGrid } from "../_components/search-result-preview-grid";
 import {
@@ -33,10 +34,24 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
 		}),
 	) as UISection[];
 	const rawQuery = firstQueryValue(resolvedSearchParams.q)?.trim() ?? "";
-	const results = rawQuery ? await searchPhotoLibrary(sections, rawQuery) : [];
+	const pageValue = firstQueryValue(resolvedSearchParams.page) ?? "1";
+	const page = /^[1-9]\d{0,5}$/.test(pageValue) ? Number(pageValue) : 1;
+	const pageSize = 30;
+	let searchError = "";
+	let results: Awaited<ReturnType<typeof searchPhotoLibrary>> = [];
+	if (rawQuery) {
+		try {
+			results = await searchPhotoLibrary(sections, rawQuery, pageSize, page);
+		} catch (error) {
+			if (!(error instanceof SearchIndexUnavailableError)) throw error;
+			searchError = error.message;
+		}
+	}
 	const resultCount = results.length;
-	const headerContext = rawQuery
-		? `${resultCount} matching day${resultCount === 1 ? "" : "s"} for “${rawQuery}”`
+	const headerContext = searchError
+		? "Search unavailable"
+		: rawQuery
+		? `${resultCount} matching day${resultCount === 1 ? "" : "s"} on page ${page} for “${rawQuery}”`
 		: 		"Search every collection by description, city, or person";
 
 	return (
@@ -50,7 +65,9 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
 					initialSearchQuery={rawQuery}
 				/>
 				<section className="min-w-0 rounded-[1.75rem] border border-white/10 bg-slate-950/45 p-4 shadow-xl shadow-black/20 backdrop-blur sm:p-5">
-					{rawQuery ? (
+					{searchError ? (
+						<SearchEmptyState message={searchError} />
+					) : rawQuery ? (
 						results.length ? (
 							<div className="space-y-4">
 								<div className="border-b border-white/10 pb-4">
@@ -118,9 +135,16 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
 										</article>
 									))}
 								</div>
+								<nav className="flex gap-4 text-sm text-sky-200" aria-label="Search result pages">
+									{page > 1 ? <a href={`/search?${new URLSearchParams({ q: rawQuery, page: String(page - 1) })}`}>Previous page</a> : null}
+									{results.length === pageSize ? <a href={`/search?${new URLSearchParams({ q: rawQuery, page: String(page + 1) })}`}>Next page</a> : null}
+								</nav>
 							</div>
 						) : (
-							<SearchEmptyState message={`No days matched “${rawQuery}”.`} />
+							<>
+								<SearchEmptyState message={page > 1 ? "No more matching days." : `No days matched “${rawQuery}”.`} />
+								{page > 1 ? <a className="text-sm text-sky-200" href={`/search?${new URLSearchParams({ q: rawQuery, page: String(page - 1) })}`}>Previous page</a> : null}
+							</>
 						)
 					) : (
 						<SearchEmptyState message=						"Enter a description, city, or person name in the header to search across your travel collections." />

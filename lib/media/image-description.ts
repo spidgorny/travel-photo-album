@@ -55,6 +55,7 @@ async function requestOllamaCaption(imagePayload: { base64: string }) {
 	const endpoint = new URL("api/generate", ensureTrailingSlash(ollamaBaseUrl)).toString();
 	const response = await fetch(endpoint, {
 		method: "POST",
+		signal: AbortSignal.timeout(10 * 60 * 1000),
 		headers: {
 			"Content-Type": "application/json",
 		},

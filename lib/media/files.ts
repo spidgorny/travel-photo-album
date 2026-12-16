@@ -68,16 +68,14 @@ export async function getFilteredFiles(
 		});
 	}
 
-	if (section.from) {
-		const iFrom = files.findIndex((x) => path.basename(x) === section.from);
-		console.log({iFrom});
+	if (!filePath.length && section.from) {
+		const iFrom = files.findIndex((x) => path.basename(x.path) === section.from);
 		if (iFrom >= 0) {
 			files = files.slice(iFrom);
 		}
 	}
-	if (section.till) {
-		const iTill = files.findIndex((x) => path.basename(x) === section.till);
-		console.log({iTill});
+	if (!filePath.length && section.till) {
+		const iTill = files.findIndex((x) => path.basename(x.path) === section.till);
 		if (iTill >= 0) {
 			files = files.slice(0, iTill + 1);
 		}
@@ -118,7 +116,7 @@ export async function getFilesWithOptionalDates(
 		fullPath: joinSectionPath(section.path, [...imagePath, x.path]),
 		date: getFileDate(
 			joinSectionPath(section.path, [...imagePath, x.path]),
-			x.stats?.ctime instanceof Date ? x.stats.ctime : null,
+			x.stats?.ctime instanceof Date ? x.stats.ctime : x.stats?.mtime instanceof Date ? x.stats.mtime : null,
 		),
 	}));
 }
