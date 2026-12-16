@@ -1,4 +1,4 @@
-import type { Queue } from "bullmq";
+import type { JobType, Queue } from "bullmq";
 import { getDescriptionQueue } from "../media/description-queue";
 import {
 	descriptionQueueName,
@@ -131,7 +131,9 @@ async function getSingleQueueInfo({
 	}
 
 	const [counts, timingStats] = await Promise.all([
-		queue.getJobCounts(...queueCountTypes),
+		// "paused" is no longer part of bullmq's JobType union, but the state key
+		// still exists and getCounts resolves it at runtime.
+		queue.getJobCounts(...(queueCountTypes as unknown as JobType[])),
 		getQueueTimingStats(queue),
 	]);
 	return {
