@@ -404,6 +404,11 @@ This script:
 - computes missing pHashes from those thumbnails
 - writes the resulting hash back into stored metadata
 
+The media worker also hashes an existing thumbnail when only the pHash is
+missing, without rereading the original. This preserves the worker's existing
+thumbnail-based hash; hashes calculated from originals can differ after
+thumbnail resizing and compression.
+
 ### Build the search index
 
 ```bash

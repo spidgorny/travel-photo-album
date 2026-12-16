@@ -13,6 +13,7 @@ import {
 } from "../media/description-jobs.ts";
 import {
 	buildImageMetaData,
+	buildPerceptualHashFromBuffer,
 	getStoredMetaDate,
 	normalizeStoredDescription,
 	readStoredMetaForFile,
@@ -419,23 +420,41 @@ async function warmSectionThumb(payload) {
 	const needsPhash = mediaKind === "image" && !hasPhash;
 	if (hasThumb && hasMeta && needsPhash) {
 		const thumbForPhash = await readStoredSectionThumb(section, filePath, variant);
-		const metaData = await runPipelineStep(steps, "refresh metadata from existing thumb", async () =>
-			buildImageMetaData(section, filePath, {
-				sourceBuffer: getImageSourceBuffer ? await getImageSourceBuffer() : undefined,
-				phashSourceBuffer: thumbForPhash?.buffer,
-				existingMeta: storedMeta,
-				onPhashTiming: (timing) =>
-					addMeasuredPipelineStep(
-						steps,
-						timing.label,
-						timing.status,
-						timing.durationMs,
-						timing.detail,
-					),
-			}),
+		const startedAt = Date.now();
+		const phash = thumbForPhash?.buffer?.length
+			? await buildPerceptualHashFromBuffer(thumbForPhash.buffer)
+			: null;
+		addMeasuredPipelineStep(
+			steps,
+			"calculate pHash from thumbnail",
+			phash ? "done" : "failed",
+			Date.now() - startedAt,
+			phash ? undefined : "thumbnail unavailable or unreadable",
 		);
+		const metaData = phash
+			? null
+			: await runPipelineStep(steps, "refresh metadata from source", async () =>
+				buildImageMetaData(section, filePath, {
+					sourceBuffer: getImageSourceBuffer ? await getImageSourceBuffer() : undefined,
+					phashSourceBuffer: thumbForPhash?.buffer,
+					existingMeta: storedMeta,
+					onPhashTiming: (timing) =>
+						addMeasuredPipelineStep(
+							steps,
+							timing.label,
+							timing.status,
+							timing.durationMs,
+							timing.detail,
+						),
+				}),
+			);
 		const stored = await runPipelineStep(steps, "store refreshed metadata", () =>
-			storeGeneratedMetadata(section, filePath, metaData, storedMeta),
+			phash
+				? updateStoredMetaForFile(section, filePath, (current) => ({
+					...(current ?? storedMeta),
+					phash: normalizeStoredPhash(current?.phash) ?? phash,
+				}))
+				: storeGeneratedMetadata(section, filePath, metaData, storedMeta),
 		);
 		await runBestEffortPipelineStep(steps, "update search index", () =>
 			upsertSearchEntryFromStoredMeta({ ...section, id: sectionId }, filePath, stored.entry),
