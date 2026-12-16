@@ -1,0 +1,35 @@
+flowchart LR
+    Source["Source folders<br/>Original photos and videos"] --> Scan["Collection scan / lazy API access"]
+    Scan --> Queue["BullMQ media jobs"]
+    Queue --> Worker["Media worker"]
+    Source --> Worker
+
+    Worker --> Extract["Original-file metadata<br/>EXIF, GPS, dimensions / video probe"]
+    Extract --> Geo["Optional reverse geocoding"]
+    Extract --> Metadata
+    Worker --> Generate["Thumbnail generation<br/>Sharp / FFmpeg"]
+    Generate --> Thumbs[("Thumbnails<br/>Kvrocks or disk")]
+    Thumbs --> PHash["Perceptual hash"]
+    PHash --> Metadata[("Metadata<br/>Kvrocks or disk meta.json")]
+    Geo --> Metadata
+
+    Source --> Faces["Optional face indexer"]
+    Faces --> Metadata
+
+    Thumbs --> Caption["Description worker<br/>Ollama / Moondream"]
+    Caption --> Metadata
+    Metadata --> TextIndex[("Typesense<br/>Caption / people / location index")]
+
+    Thumbs --> VisualIndexer["Independent visual indexer"]
+    VisualIndexer --> ImageEncoder["SigLIP 2<br/>Image encoder"]
+    ImageEncoder --> VectorIndex[("Typesense<br/>Vector index")]
+
+    Query["Search query"] --> Mode{"Search mode"}
+    Mode -->|"Captions / people / places"| TextIndex
+    Mode -->|"Visual similarity"| TextEncoder["SigLIP 2<br/>Text encoder"]
+    TextEncoder --> VectorIndex
+    TextIndex --> Results["Grouped search results"]
+    VectorIndex --> Results
+    Thumbs --> Results
+    Results --> Gallery["Gallery / lightbox"]
+    Source --> Gallery
