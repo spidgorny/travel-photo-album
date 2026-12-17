@@ -839,7 +839,7 @@ async function ensureVideoThumbSet(section, filePath, variant, frameIndex) {
 					folder: tempDirectory,
 					filename: "frame-%i.jpg",
 					size: `${width}x?`,
-					timemarks: buildVideoTimemarks(),
+					timemarks: [buildVideoTimemark(resolvedFrameIndex)],
 				})
 				.on("end", resolve)
 				.on("error", reject);
@@ -852,7 +852,7 @@ async function ensureVideoThumbSet(section, filePath, variant, frameIndex) {
 		invariant(generatedFiles.length > 0, "ffmpeg did not generate video thumbnails");
 
 		let requestedThumb = null;
-		for (const [index, fileName] of generatedFiles.entries()) {
+		for (const fileName of generatedFiles) {
 			const generatedPath = path.join(tempDirectory, fileName);
 			const buffer = fs.readFileSync(generatedPath);
 			const metadata = await sharp(buffer).metadata();
@@ -863,10 +863,15 @@ async function ensureVideoThumbSet(section, filePath, variant, frameIndex) {
 				height: metadata.height ?? Math.round((width * 9) / 16),
 				dominantColor: await getDominantColorFromBuffer(buffer),
 			};
-			await storeThumb(section.name, filePath, thumb, buildVideoFrameVariant(baseVariant, index));
-			if (index === resolvedFrameIndex) {
-				requestedThumb = thumb;
-			}
+			// Generate only the requested frame during warmup/on-demand; other
+			// frames are generated lazily if a specific frame is ever requested.
+			await storeThumb(
+				section.name,
+				filePath,
+				thumb,
+				buildVideoFrameVariant(baseVariant, resolvedFrameIndex),
+			);
+			requestedThumb = thumb;
 		}
 
 		invariant(requestedThumb, "requested video thumbnail frame was not generated");
@@ -888,11 +893,9 @@ async function ensureVideoThumbSet(section, filePath, variant, frameIndex) {
 	}
 }
 
-function buildVideoTimemarks() {
-	return Array.from({ length: videoThumbnailFrameCount }, (_, index) => {
-		const percentage = Math.min(95, Math.max(5, 5 + index * 10));
-		return `${percentage}%`;
-	});
+function buildVideoTimemark(frameIndex: number) {
+	const percentage = Math.min(95, Math.max(5, 5 + clampVideoFrameIndex(frameIndex) * 10));
+	return `${percentage}%`;
 }
 
 export async function ensureSectionThumb(
