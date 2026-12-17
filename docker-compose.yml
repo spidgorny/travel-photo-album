@@ -1,10 +1,13 @@
+# LAN-only-behind-proxy policy: published ports bind to loopback. Front this
+# stack with a trusted reverse proxy / VPN (e.g. Tailscale) on the same host;
+# never expose these ports directly to the public internet (the app has no auth).
 services:
   nextjs:
     build:
       context: .
       dockerfile: docker/nextjs/Dockerfile
     ports:
-      - "4567:3000"
+      - "127.0.0.1:4567:3000"
     depends_on:
       typesense:
         condition: service_healthy
@@ -73,7 +76,7 @@ services:
   typesense:
     image: typesense/typesense:29.0
     ports:
-      - "8108:8108"
+      - "127.0.0.1:8108:8108"
     command:
       - "--data-dir"
       - "/data"
@@ -98,7 +101,7 @@ services:
     image: apache/kvrocks:latest
     user: "${KVROCKS_UID:-1000}:${KVROCKS_GID:-1000}"
     ports:
-      - "6666:6666"
+      - "127.0.0.1:6666:6666"
     command:
       - -c
       - /etc/kvrocks/kvrocks.conf
@@ -127,7 +130,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6399:6379"
+      - "127.0.0.1:6399:6379"
     volumes:
       - ./redis:/data
     healthcheck:

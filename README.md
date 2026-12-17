@@ -159,6 +159,14 @@ When a folder contains only undated photos, the gallery instead provides a filen
 - optional: Docker Desktop for Typesense, Kvrocks, Redis, and worker containers
 - optional: `ffmpeg` for video thumbnail generation workflows
 
+#### Security / deployment posture
+
+This app has **no authentication** and is intended for **LAN-only use behind a
+trusted reverse proxy or VPN** (e.g. Tailscale) on the same host. Docker Compose
+binds published ports (Next.js, Typesense, Kvrocks, Redis) to `127.0.0.1` for
+exactly this reason. Do not publish these ports to the public internet; if the
+exposure model changes, put authentication in front of the app first.
+
 ### 1. Install dependencies
 
 ```bash

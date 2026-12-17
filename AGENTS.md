@@ -25,6 +25,12 @@ Anything that speeds up browsing or enrichment for large archives is in scope; a
 - `pnpm health-check` probes Kvrocks, Redis, Typesense, media mounts and every `config.json` section path; use it first when infra-dependent features look broken.
 - Formatting: Prettier with `useTabs: true`. There is no format script; run `pnpm exec prettier --write <paths>`.
 
+## Security posture
+
+- **LAN-only-behind-proxy policy**: the app has **no authentication by design** (no middleware/session checks; `next-auth` is unused dead code). It must only be reachable from a trusted LAN, VPN (e.g. Tailscale), or a reverse proxy on the same host. **Never expose the Next.js port or Docker service ports (Typesense/Kvrocks/Redis) to the public internet.**
+- `docker-compose.yml` binds all published ports to `127.0.0.1` so a host reverse proxy/VPN is the intended entry point. Remove the `127.0.0.1:` prefix only inside a trusted network.
+- Mutating/expensive endpoints are unauthenticated under this policy (`PATCH /api/meta`, `POST /api/describe`, `POST /api/visual`, `POST /api/scans`, `POST /api/search-rebuild`). If the deployment exposure changes, add authentication in front of `/api/**` first.
+
 ## Dependency traps
 
 - `typescript` is pinned to 6.x on purpose: `typescript-eslint` (via `eslint-config-next`) hard-errors on TS 7 and takes `pnpm lint` down with it.
