@@ -104,6 +104,32 @@ export async function ensureVisualCollection(model: string, dimensions: number) 
 	return name;
 }
 
+export async function getVisualEmbedding(
+	model: string,
+	id: string,
+): Promise<{ fingerprint: string | null; embedding: number[] } | null> {
+	const { url, key } = typesenseConfig();
+	const response = await fetch(`${url}/collections/${collectionName(model)}/documents/${id}`, {
+		headers: { "X-TYPESENSE-API-KEY": key },
+		signal: AbortSignal.timeout(10_000),
+		cache: "no-store",
+	});
+	if (response.status === 404) return null;
+	if (!response.ok) throw new Error(`Cannot read visual index (${response.status})`);
+	const result = (await response.json()) as { fingerprint?: string; embedding?: unknown };
+	if (
+		!Array.isArray(result.embedding) ||
+		!result.embedding.length ||
+		result.embedding.some((v) => typeof v !== "number" || !Number.isFinite(v))
+	) {
+		return null;
+	}
+	return {
+		fingerprint: result.fingerprint ?? null,
+		embedding: result.embedding as number[],
+	};
+}
+
 export async function getVisualFingerprint(model: string, id: string): Promise<string | null> {
 	const { url, key } = typesenseConfig();
 	const response = await fetch(`${url}/collections/${collectionName(model)}/documents/${id}`, {

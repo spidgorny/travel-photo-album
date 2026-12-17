@@ -1,13 +1,21 @@
 "use client";
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { freshFetcher } from "../../lib/api/http";
 import { FolderInfoSidebar } from "./folder-info-sidebar";
 import { getFilenameNavigation, type FilenameGroup } from "./filename-navigation";
-import { GalleryOneDay } from "./gallery-one-day";
-import { buildApiPath, buildDayAnchorId, createGoogleMapsHref } from "./url-paths";
+import { DirectPhotoLightbox, GalleryOneDay } from "./gallery-one-day";
+import {
+	PHOTO_DAY_QUERY_PARAM,
+	PHOTO_QUERY_PARAM,
+	buildApiPath,
+	buildDayAnchorId,
+	buildPhotoUrl,
+	createGoogleMapsHref,
+	normalizeSafeRelativePhotoPath,
+} from "./url-paths";
 import type { DatesResponse, DaySummary, FilesResponse, UISection } from "./ui-types";
 import { ErrorState, Loading, getErrorMessage } from "./widget/loading";
 
@@ -22,6 +30,31 @@ export function GalleryFor({ section, folder = "", maxPhashDistance }: GalleryFo
 	const pathname = usePathname();
 	const searchParams = useSearchParams();
 	const requestedPage = normalizePageNumber(searchParams.get("page"));
+	const requestedPhoto = normalizeSafeRelativePhotoPath(searchParams.get(PHOTO_QUERY_PARAM));
+	const requestedDay = searchParams.get(PHOTO_DAY_QUERY_PARAM)?.trim() || null;
+	const updatePhotoUrl = useCallback(
+		(photo: { path: string; day?: string } | null, mode: "push" | "replace") => {
+			if (typeof window === "undefined") {
+				return;
+			}
+			const nextUrl = buildPhotoUrl(
+				pathname,
+				new URLSearchParams(window.location.search),
+				photo,
+				window.location.hash,
+			);
+			const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+			if (nextUrl === currentUrl) {
+				return;
+			}
+			if (mode === "push") {
+				window.history.pushState(null, "", nextUrl);
+			} else {
+				window.history.replaceState(null, "", nextUrl);
+			}
+		},
+		[pathname],
+	);
 	const datesPath = buildApiPath("/api/dates", section.name, folder);
 	const apiUrl = requestedPage > 1 ? `${datesPath}?page=${requestedPage}` : datesPath;
 	const { data, error, mutate } = useSWR<DatesResponse>(apiUrl, freshFetcher);
@@ -85,6 +118,18 @@ export function GalleryFor({ section, folder = "", maxPhashDistance }: GalleryFo
 		hasNextPage: false,
 	};
 	const isSSR = typeof window === "undefined";
+	const visibleDays = [
+		...dates.map(({ date }) => date),
+		...(undated.count ? [UNDATED_BUCKET] : []),
+	];
+	const matchedDay = requestedPhoto
+		? requestedDay && visibleDays.includes(requestedDay)
+			? requestedDay
+			: !requestedDay && visibleDays.length === 1
+				? visibleDays[0]
+				: null
+		: null;
+	const directPhotoPath = requestedPhoto && !matchedDay ? requestedPhoto : null;
 
 	if (!dates.length && !undated.count) {
 		return (
@@ -197,7 +242,11 @@ export function GalleryFor({ section, folder = "", maxPhashDistance }: GalleryFo
 									folder={folder}
 									date={date}
 									maxPhashDistance={maxPhashDistance}
-									eager={index < EAGER_DAY_COUNT}
+									eager={index < EAGER_DAY_COUNT || matchedDay === date}
+									requestedPhoto={matchedDay === date ? requestedPhoto : null}
+									onPhotoUrlChange={(photoPath, mode) =>
+										updatePhotoUrl(photoPath ? { path: photoPath, day: date } : null, mode)
+									}
 								/>
 							) : null}
 						</section>
@@ -228,11 +277,26 @@ export function GalleryFor({ section, folder = "", maxPhashDistance }: GalleryFo
 								folder={folder}
 								date={UNDATED_BUCKET}
 								maxPhashDistance={maxPhashDistance}
-								eager={dates.length < EAGER_DAY_COUNT}
+								eager={dates.length < EAGER_DAY_COUNT || matchedDay === UNDATED_BUCKET}
 								filenameGroups={isFilenameNavigation ? filenameNavigation.groups : undefined}
+								requestedPhoto={matchedDay === UNDATED_BUCKET ? requestedPhoto : null}
+								onPhotoUrlChange={(photoPath, mode) =>
+									updatePhotoUrl(
+										photoPath ? { path: photoPath, day: UNDATED_BUCKET } : null,
+										mode,
+									)
+								}
 							/>
 						) : null}
 					</section>
+				) : null}
+				{!isSSR && directPhotoPath ? (
+					<DirectPhotoLightbox
+						sectionName={section.name}
+						folder={folder}
+						photoPath={directPhotoPath}
+						onClose={() => updatePhotoUrl(null, "replace")}
+					/>
 				) : null}
 				{pagination.totalPages > 1 ? (
 					<GalleryPagination
@@ -328,6 +392,8 @@ interface LazyDayGalleryProps {
 	maxPhashDistance: number;
 	eager?: boolean;
 	filenameGroups?: FilenameGroup[];
+	requestedPhoto?: string | null;
+	onPhotoUrlChange?: (photoPath: string | null, mode: "push" | "replace") => void;
 }
 
 function LazyDayGallery({
@@ -337,9 +403,17 @@ function LazyDayGallery({
 	maxPhashDistance,
 	eager = false,
 	filenameGroups,
+	requestedPhoto = null,
+	onPhotoUrlChange,
 }: LazyDayGalleryProps) {
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const [shouldLoad, setShouldLoad] = useState(eager);
+
+	useEffect(() => {
+		if (eager && !shouldLoad) {
+			setShouldLoad(true);
+		}
+	}, [eager, shouldLoad]);
 
 	useEffect(() => {
 		if (shouldLoad) {
@@ -379,6 +453,8 @@ function LazyDayGallery({
 					date={date}
 					maxPhashDistance={maxPhashDistance}
 					filenameGroups={filenameGroups}
+					requestedPhoto={requestedPhoto}
+					onPhotoUrlChange={onPhotoUrlChange}
 				/>
 			) : (
 				<div className="flex min-h-[12rem] items-center justify-center rounded-3xl border border-dashed border-white/10 bg-slate-950/25 px-4 text-sm text-slate-500">
@@ -555,6 +631,8 @@ function createGalleryPageHref({
 		nextSearchParams.set("page", String(page));
 	}
 	nextSearchParams.delete("q");
+	nextSearchParams.delete(PHOTO_QUERY_PARAM);
+	nextSearchParams.delete(PHOTO_DAY_QUERY_PARAM);
 	const queryString = nextSearchParams.toString();
 	return queryString ? `${pathname}?${queryString}` : pathname;
 }

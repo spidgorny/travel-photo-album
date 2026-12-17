@@ -1,16 +1,22 @@
 "use client";
 
 import type { CSSProperties, ComponentType, MouseEvent, ReactNode } from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Gallery from "react-photo-gallery";
 import useSWR from "swr";
 import { fetcher, freshFetcher } from "../../lib/api/http";
 import { PhashBitmap } from "./phash-bitmap";
+import { PhotoAiActions } from "./photo-ai-actions";
 import type { FilenameGroup } from "./filename-navigation";
-import { MetadataSidebar, PhotoLightbox } from "./photo-lightbox";
+import { MetadataSidebar, PhotoLightbox, isVideoPhoto } from "./photo-lightbox";
 import type { FilesResponse, GalleryPhoto, MetaResponse } from "./ui-types";
-import { buildApiPath } from "./url-paths";
+import {
+	PHOTO_DAY_QUERY_PARAM,
+	PHOTO_QUERY_PARAM,
+	buildApiPath,
+	normalizeSafeRelativePhotoPath,
+} from "./url-paths";
 import { ErrorState, Loading, getErrorMessage } from "./widget/loading";
 
 interface GalleryOneDayProps {
@@ -19,6 +25,8 @@ interface GalleryOneDayProps {
 	date: string;
 	maxPhashDistance: number;
 	filenameGroups?: FilenameGroup[];
+	requestedPhoto?: string | null;
+	onPhotoUrlChange?: (photoPath: string | null, mode: "push" | "replace") => void;
 }
 
 const FULLSCREEN_THUMB_VARIANT = "w1600-jpeg";
@@ -53,12 +61,59 @@ type PhotoGalleryComponentProps = {
 };
 
 const PhotoGallery = Gallery as unknown as ComponentType<PhotoGalleryComponentProps>;
+export function buildGalleryPhoto(
+	sectionName: string,
+	folder: string,
+	file: {
+		path?: unknown;
+		width?: unknown;
+		height?: unknown;
+		description?: unknown;
+		phash?: unknown;
+		dominantColor?: unknown;
+		[key: string]: unknown;
+	},
+): GalleryPhoto {
+	const filePath = typeof file.path === "string" ? file.path : "";
+	const src = buildApiPath("/api/photo", sectionName, folder, filePath);
+	const thumbSrc = buildApiPath("/api/thumb", sectionName, folder, filePath);
+	const photoKey = `${sectionName}:${folder}:${filePath}`;
+	const fileName = filePath.split("/").at(-1) ?? filePath;
+
+	return {
+		...file,
+		path: filePath,
+		key: photoKey,
+		src,
+		source: {
+			regular: src,
+			fullscreen: `${thumbSrc}?variant=${FULLSCREEN_THUMB_VARIANT}`,
+			thumbnail: thumbSrc,
+		},
+		width: typeof file.width === "number" && file.width > 0 ? file.width : 3,
+		height: typeof file.height === "number" && file.height > 0 ? file.height : 2,
+		caption: fileName,
+		description: typeof file.description === "string" ? file.description : undefined,
+		phash: typeof file.phash === "string" ? file.phash : undefined,
+		dominantColor:
+			typeof file.dominantColor === "string" && file.dominantColor
+				? file.dominantColor
+				: "#0f172a",
+		original:
+			typeof file.width === "number" && typeof file.height === "number"
+				? { width: file.width, height: file.height }
+				: undefined,
+	};
+}
+
 export function GalleryOneDay({
 	sectionName,
 	folder,
 	date,
 	maxPhashDistance,
 	filenameGroups,
+	requestedPhoto = null,
+	onPhotoUrlChange,
 }: GalleryOneDayProps) {
 	const apiUrl = buildApiPath("/api/filesByDate", sectionName, folder, date);
 	const { data, error, mutate } = useSWR<FilesResponse>(apiUrl, freshFetcher, {
@@ -76,42 +131,12 @@ export function GalleryOneDay({
 		setCurrentImage(0);
 		setLightboxPhotoKeys([]);
 		setViewerIsOpen(false);
-	}, []);
+		onPhotoUrlChange?.(null, "replace");
+	}, [onPhotoUrlChange]);
 
 	const photos = useMemo<GalleryPhoto[]>(() => {
 		const files = Array.isArray(data?.files) ? data.files : [];
-
-		return files.map((file) => {
-			const filePath = typeof file.path === "string" ? file.path : "";
-			const src = buildApiPath("/api/photo", sectionName, folder, filePath);
-			const thumbSrc = buildApiPath("/api/thumb", sectionName, folder, filePath);
-			const photoKey = `${sectionName}:${folder}:${filePath}`;
-			const fileName = filePath.split("/").at(-1) ?? filePath;
-
-			return {
-				...file,
-				key: photoKey,
-				src,
-				source: {
-					regular: src,
-					fullscreen: `${thumbSrc}?variant=${FULLSCREEN_THUMB_VARIANT}`,
-					thumbnail: thumbSrc,
-				},
-				width: typeof file.width === "number" && file.width > 0 ? file.width : 3,
-				height: typeof file.height === "number" && file.height > 0 ? file.height : 2,
-				caption: fileName,
-				description: typeof file.description === "string" ? file.description : undefined,
-				phash: typeof file.phash === "string" ? file.phash : undefined,
-				dominantColor:
-					typeof file.dominantColor === "string" && file.dominantColor
-						? file.dominantColor
-						: "#0f172a",
-				original:
-					typeof file.width === "number" && typeof file.height === "number"
-						? { width: file.width, height: file.height }
-						: undefined,
-			};
-		});
+		return files.map((file) => buildGalleryPhoto(sectionName, folder, file));
 	}, [data, folder, sectionName]);
 
 	const dimensions = useMemo<GalleryPhoto[]>(
@@ -154,6 +179,7 @@ export function GalleryOneDay({
 			const memberIndices = Array.isArray(groupedPhoto.groupMemberIndices)
 				? groupedPhoto.groupMemberIndices
 				: [];
+			let openedPhoto: GalleryPhoto | undefined;
 			if (memberIndices.length > 1) {
 				const groupKeys = memberIndices
 					.map((memberIndex) => dimensions[memberIndex]?.key)
@@ -164,13 +190,18 @@ export function GalleryOneDay({
 					.filter((key) => !groupedKeySet.has(key));
 				setLightboxPhotoKeys([...groupKeys, ...remainingKeys]);
 				setCurrentImage(0);
+				openedPhoto = dimensions[memberIndices[0]];
 			} else {
 				setLightboxPhotoKeys([]);
 				setCurrentImage(lightboxIndex);
+				openedPhoto = dimensions[lightboxIndex];
 			}
 			setViewerIsOpen(true);
+			if (openedPhoto?.path) {
+				onPhotoUrlChange?.(openedPhoto.path, "push");
+			}
 		},
-		[dimensions],
+		[dimensions, onPhotoUrlChange],
 	);
 
 	const updatePhotoDescription = useCallback((photoKey: string, description?: string) => {
@@ -184,14 +215,73 @@ export function GalleryOneDay({
 	}, []);
 
 	const showPreviousImage = useCallback(() => {
-		setCurrentImage((index) => (index > 0 ? index - 1 : index));
-	}, []);
+		if (currentImage <= 0) {
+			return;
+		}
+		const nextIndex = currentImage - 1;
+		setCurrentImage(nextIndex);
+		const nextPhoto = lightboxPhotos[nextIndex];
+		if (nextPhoto?.path) {
+			onPhotoUrlChange?.(nextPhoto.path, "replace");
+		}
+	}, [currentImage, lightboxPhotos, onPhotoUrlChange]);
 
 	const showNextImage = useCallback(() => {
-		setCurrentImage((index) => (index < lightboxPhotos.length - 1 ? index + 1 : index));
-	}, [lightboxPhotos.length]);
+		if (currentImage >= lightboxPhotos.length - 1) {
+			return;
+		}
+		const nextIndex = currentImage + 1;
+		setCurrentImage(nextIndex);
+		const nextPhoto = lightboxPhotos[nextIndex];
+		if (nextPhoto?.path) {
+			onPhotoUrlChange?.(nextPhoto.path, "replace");
+		}
+	}, [currentImage, lightboxPhotos, onPhotoUrlChange]);
 
 	const currentPhoto = lightboxPhotos[currentImage] ?? null;
+	const viewerStateRef = useRef({
+		isOpen: viewerIsOpen,
+		photoPath: currentPhoto?.path ?? null,
+	});
+
+	useEffect(() => {
+		viewerStateRef.current = {
+			isOpen: viewerIsOpen,
+			photoPath: currentPhoto?.path ?? null,
+		};
+	}, [currentPhoto?.path, viewerIsOpen]);
+
+	useEffect(() => {
+		if (typeof window !== "undefined") {
+			const windowParams = new URLSearchParams(window.location.search);
+			const windowPhoto = normalizeSafeRelativePhotoPath(windowParams.get(PHOTO_QUERY_PARAM));
+			const windowDay = windowParams.get(PHOTO_DAY_QUERY_PARAM)?.trim() || null;
+			const expectedForThisDay =
+				windowPhoto && (!windowDay || windowDay === date) ? windowPhoto : null;
+			if (requestedPhoto !== expectedForThisDay) {
+				return;
+			}
+		}
+
+		if (requestedPhoto) {
+			if (viewerStateRef.current.isOpen && viewerStateRef.current.photoPath === requestedPhoto) {
+				return;
+			}
+			const matchedIndex = dimensions.findIndex((photo) => photo.path === requestedPhoto);
+			if (matchedIndex >= 0) {
+				setLightboxPhotoKeys([]);
+				setCurrentImage(matchedIndex);
+				setViewerIsOpen(true);
+			}
+			return;
+		}
+
+		if (viewerStateRef.current.isOpen) {
+			setCurrentImage(0);
+			setLightboxPhotoKeys([]);
+			setViewerIsOpen(false);
+		}
+	}, [date, dimensions, requestedPhoto]);
 	const currentMetaUrl =
 		viewerIsOpen && currentPhoto
 			? buildApiPath("/api/meta", sectionName, folder, currentPhoto.path)
@@ -303,6 +393,21 @@ export function GalleryOneDay({
 				onClose={closeLightbox}
 				onPrevious={showPreviousImage}
 				onNext={showNextImage}
+				headerActions={
+					currentPhoto ? (
+						<PhotoAiActions
+							sectionName={sectionName}
+							folder={folder}
+							photoPath={currentPhoto.path}
+							isOpen={viewerIsOpen && !!currentPhoto}
+							isVideo={isVideoPhoto(currentPhoto)}
+							onDescriptionGenerated={(description) => {
+								updatePhotoDescription(currentPhoto.key, description);
+								void mutateCurrentMeta();
+							}}
+						/>
+					) : null
+				}
 				sidebar={
 					currentPhoto
 						? {
@@ -338,6 +443,124 @@ export function GalleryOneDay({
 				}
 			/>
 		</div>
+	);
+}
+
+export function DirectPhotoLightbox({
+	sectionName,
+	folder,
+	photoPath,
+	onClose,
+}: {
+	sectionName: string;
+	folder: string;
+	photoPath: string;
+	onClose: () => void;
+}) {
+	const [override, setOverride] = useState<Pick<GalleryPhoto, "description" | "phash">>({});
+	const [dismissedPath, setDismissedPath] = useState<string | null>(null);
+	const isOpen = dismissedPath !== photoPath;
+	const basePhoto = useMemo(
+		() => buildGalleryPhoto(sectionName, folder, { path: photoPath }),
+		[folder, photoPath, sectionName],
+	);
+	const currentPhoto = useMemo<GalleryPhoto>(
+		() => ({
+			...basePhoto,
+			...override,
+		}),
+		[basePhoto, override],
+	);
+	const currentMetaUrl = isOpen ? buildApiPath("/api/meta", sectionName, folder, photoPath) : null;
+	const {
+		data: currentMeta,
+		error: currentMetaError,
+		mutate: mutateCurrentMeta,
+	} = useSWR<MetaResponse>(currentMetaUrl, fetcher, {
+		revalidateOnFocus: false,
+	});
+	const currentMetaDescription =
+		typeof currentMeta?.description === "string" ? currentMeta.description : undefined;
+	const currentMetaPhash = typeof currentMeta?.phash === "string" ? currentMeta.phash : undefined;
+	const currentStoredMeta =
+		currentMeta?.storedMeta && typeof currentMeta.storedMeta === "object"
+			? currentMeta.storedMeta
+			: null;
+
+	useEffect(() => {
+		setOverride({});
+	}, [photoPath]);
+
+	useEffect(() => {
+		if (currentMetaDescription === undefined && currentMetaPhash === undefined) {
+			return;
+		}
+		setOverride((current) => {
+			if (
+				current.description === currentMetaDescription &&
+				current.phash === currentMetaPhash
+			) {
+				return current;
+			}
+			return {
+				description: currentMetaDescription ?? current.description,
+				phash: currentMetaPhash ?? current.phash,
+			};
+		});
+	}, [currentMetaDescription, currentMetaPhash]);
+
+	const handleClose = useCallback(() => {
+		setDismissedPath(photoPath);
+		onClose();
+	}, [onClose, photoPath]);
+
+	return (
+		<PhotoLightbox
+			photos={[currentPhoto]}
+			currentIndex={0}
+			isOpen={isOpen}
+			onClose={handleClose}
+			onPrevious={() => {}}
+			onNext={() => {}}
+			headerActions={
+				<PhotoAiActions
+					sectionName={sectionName}
+					folder={folder}
+					photoPath={photoPath}
+					isOpen={isOpen}
+					isVideo={isVideoPhoto(currentPhoto)}
+					onDescriptionGenerated={(description) => {
+						setOverride((current) => ({ ...current, description }));
+						void mutateCurrentMeta();
+					}}
+				/>
+			}
+			sidebar={{
+				buttonLabel: "EXIF",
+				title: currentPhoto.caption ? `${currentPhoto.caption} metadata` : "Stored metadata",
+				content: (
+					<MetadataSidebar
+						metadata={currentStoredMeta}
+						meta={currentMeta}
+						photo={currentPhoto}
+						isLoading={Boolean(currentMetaUrl) && !currentMeta && !currentMetaError}
+						error={currentMetaError}
+						errorMessage={getErrorMessage(currentMetaError)}
+						onRetry={currentMetaUrl ? () => mutateCurrentMeta() : undefined}
+					/>
+				),
+			}}
+			footer={
+				<DescriptionEditor
+					sectionName={sectionName}
+					folder={folder}
+					photo={currentPhoto}
+					onSaved={(description) => {
+						setOverride((current) => ({ ...current, description }));
+					}}
+				/>
+			}
+		/>
 	);
 }
 

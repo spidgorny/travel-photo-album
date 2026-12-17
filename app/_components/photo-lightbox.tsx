@@ -20,6 +20,7 @@ interface PhotoLightboxProps {
 	onClose: () => void;
 	onPrevious: () => void;
 	onNext: () => void;
+	headerActions?: ReactNode;
 	footer?: ReactNode;
 	sidebar?: LightboxSidebarProps | null;
 }
@@ -31,6 +32,7 @@ export function PhotoLightbox({
 	onClose,
 	onPrevious,
 	onNext,
+	headerActions,
 	footer,
 	sidebar,
 }: PhotoLightboxProps) {
@@ -121,7 +123,8 @@ export function PhotoLightbox({
 							{currentIndex + 1} / {photos.length}
 						</div>
 					</div>
-					<div className="flex items-center gap-2">
+					<div className="flex flex-wrap items-center justify-end gap-2">
+						{headerActions}
 						{sidebar ? (
 							<button
 								type="button"
@@ -631,7 +634,7 @@ function FullscreenVideo({ photo }: { photo: GalleryPhoto }) {
 	);
 }
 
-function isVideoPhoto(photo: GalleryPhoto) {
+export function isVideoPhoto(photo: GalleryPhoto) {
 	const filePath = typeof photo.path === "string" ? photo.path : "";
 	return /\.(mp4|mov|m4v|avi|mkv|webm|wmv|mpg|mpeg|3gp)$/i.test(filePath);
 }

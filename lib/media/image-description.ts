@@ -7,10 +7,48 @@ const defaultCaptionPrompt =
 
 export const ollamaBaseUrl = process.env.OLLAMA_BASE_URL?.trim() || "";
 export const ollamaModel = process.env.OLLAMA_MODEL?.trim() || "";
-const ollamaCaptionPrompt = process.env.OLLAMA_CAPTION_PROMPT?.trim() || defaultCaptionPrompt;
+
+export function getOllamaConfig() {
+	return {
+		baseUrl: process.env.OLLAMA_BASE_URL?.trim() || ollamaBaseUrl,
+		model: process.env.OLLAMA_MODEL?.trim() || ollamaModel,
+		captionPrompt: process.env.OLLAMA_CAPTION_PROMPT?.trim() || defaultCaptionPrompt,
+	};
+}
 
 export function isAutoDescriptionEnabled() {
-	return Boolean(ollamaBaseUrl && ollamaModel);
+	const config = getOllamaConfig();
+	return Boolean(config.baseUrl && config.model);
+}
+
+export async function generateImageDescription({
+	thumb,
+	model,
+}: {
+	thumb: {
+		kind: "buffer" | "file";
+		buffer?: Buffer;
+		path?: string;
+		mimeType: string;
+	};
+	model?: string;
+}) {
+	const config = getOllamaConfig();
+	const targetModel = model?.trim() || config.model;
+	if (!config.baseUrl || !targetModel) {
+		throw new Error("Ollama captioning requires OLLAMA_BASE_URL and OLLAMA_MODEL");
+	}
+
+	const imagePayload = await readThumbPayload(thumb);
+	const description = await requestOllamaCaption(imagePayload, {
+		baseUrl: config.baseUrl,
+		model: targetModel,
+		prompt: config.captionPrompt,
+	});
+	return {
+		model: targetModel,
+		description: normalizeStoredDescription(description),
+	};
 }
 
 export async function maybeGenerateImageDescription({
@@ -30,9 +68,8 @@ export async function maybeGenerateImageDescription({
 		return existingDescription;
 	}
 
-	const imagePayload = await readThumbPayload(thumb);
-	const description = await requestOllamaCaption(imagePayload);
-	return normalizeStoredDescription(description);
+	const { description } = await generateImageDescription({ thumb });
+	return description;
 }
 
 async function readThumbPayload(thumb: {
@@ -51,8 +88,11 @@ async function readThumbPayload(thumb: {
 	};
 }
 
-async function requestOllamaCaption(imagePayload: { base64: string }) {
-	const endpoint = new URL("api/generate", ensureTrailingSlash(ollamaBaseUrl)).toString();
+async function requestOllamaCaption(
+	imagePayload: { base64: string },
+	{ baseUrl, model, prompt }: { baseUrl: string; model: string; prompt: string },
+) {
+	const endpoint = new URL("api/generate", ensureTrailingSlash(baseUrl)).toString();
 	const response = await fetch(endpoint, {
 		method: "POST",
 		signal: AbortSignal.timeout(10 * 60 * 1000),
@@ -60,8 +100,8 @@ async function requestOllamaCaption(imagePayload: { base64: string }) {
 			"Content-Type": "application/json",
 		},
 		body: JSON.stringify({
-			model: ollamaModel,
-			prompt: ollamaCaptionPrompt,
+			model,
+			prompt,
 			stream: false,
 			images: [imagePayload.base64],
 		}),
