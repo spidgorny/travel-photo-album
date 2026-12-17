@@ -1,12 +1,19 @@
 # syntax=docker/dockerfile:1.7
 
 FROM node:24-bookworm-slim AS node
+FROM ghcr.io/astral-sh/uv:0.11.31 AS uv
 
 FROM python:3.11-slim
 
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1
 ENV INSIGHTFACE_HOME=/home/nodejs/.insightface
+ENV UV_COMPILE_BYTECODE=1
+ENV UV_LINK_MODE=copy
+ENV FACE_PYTHON_BIN=/app/.venv/bin/python
+ENV PATH="/app/.venv/bin:$PATH"
+
+COPY --from=uv /uv /uvx /bin/
 
 # InsightFace / ONNX Runtime need OpenGL/GLib when opencv-python is pulled in.
 RUN apt-get update \
@@ -19,8 +26,9 @@ RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
 && npm install -g pnpm@12.26.0
 
-COPY docker/faces/requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+COPY pyproject.toml uv.lock ./
+RUN --mount=type=cache,id=uv-cache,target=/root/.cache/uv,sharing=locked \
+	uv sync --frozen --no-dev --no-install-project
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store,sharing=locked \

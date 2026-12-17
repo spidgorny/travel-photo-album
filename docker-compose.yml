@@ -341,7 +341,9 @@ services:
         - action: rebuild
           path: ./docker/faces/Dockerfile
         - action: rebuild
-          path: ./docker/faces/requirements.txt
+          path: ./pyproject.toml
+        - action: rebuild
+          path: ./uv.lock
 
   face-indexer:
     profiles: ["faces"]
