@@ -32,6 +32,7 @@ thumbJobActions,
 thumbQueueName,
 thumbQueuePrefix,
 getThumbQueueUrl,
+getThumbWorkerConcurrency,
 } from "../media/thumb-jobs.ts";
 import {
 buildGeneratedImageThumb,
@@ -44,7 +45,6 @@ readStoredSectionThumb,
 thumbnailTargetWidth,
 } from "../media/thumb-store.ts";
 
-const defaultWorkerConcurrency = 2;
 const defaultWorkerLockDurationMs = 10 * 60 * 1000;
 const legacyEnsureSectionThumbJobName = "ensure-section-thumb";
 const jobRetryDelayMs = 60 * 60 * 1000;
@@ -85,12 +85,7 @@ return redisUrl;
 }
 
 export function getWorkerConcurrency() {
-const parsedConcurrency = Number(
-process.env.BULLMQ_WORKER_CONCURRENCY ?? defaultWorkerConcurrency,
-);
-return Number.isInteger(parsedConcurrency) && parsedConcurrency > 0
-? parsedConcurrency
-: defaultWorkerConcurrency;
+return getThumbWorkerConcurrency();
 }
 
 export function getWorkerLockDurationMs() {

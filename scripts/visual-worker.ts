@@ -6,6 +6,7 @@ import { writeJobLog } from "../lib/system/job-log.ts";
 import { Logger } from "../lib/system/logger.ts";
 import { closeThumbKvClient } from "../lib/media/thumb-store.ts";
 import {
+	getVisualWorkerConcurrency,
 	isVisualQueueConfigured,
 	visualJobActions,
 	visualQueueName,
@@ -62,11 +63,6 @@ const queue = new Queue(visualQueueName, {
 	connection,
 	prefix: visualQueuePrefix,
 });
-
-function getVisualWorkerConcurrency() {
-	const parsed = Number(process.env.VISUAL_WORKER_CONCURRENCY ?? 2);
-	return Number.isInteger(parsed) && parsed > 0 ? parsed : 2;
-}
 
 function formatJobFilePath(filePath: unknown) {
 	if (Array.isArray(filePath)) {

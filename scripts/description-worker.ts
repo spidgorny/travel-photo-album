@@ -11,6 +11,7 @@ import {
 	descriptionJobActions,
 	descriptionQueueName,
 	descriptionQueuePrefix,
+	getDescriptionWorkerConcurrency,
 } from "../lib/media/description-jobs.ts";
 import {
 	getDescriptionWorkerLockDurationMs,
@@ -94,11 +95,6 @@ function formatJobFilePath(filePath) {
 		return filePath.trim();
 	}
 	return "unknown-file";
-}
-
-function getDescriptionWorkerConcurrency() {
-	const parsedConcurrency = Number(process.env.DESCRIPTION_WORKER_CONCURRENCY ?? 1);
-	return Number.isInteger(parsedConcurrency) && parsedConcurrency > 0 ? parsedConcurrency : 1;
 }
 
 async function logQueueDepth() {

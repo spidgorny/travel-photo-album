@@ -216,6 +216,14 @@ async function probeQueues(): Promise<ServiceCheckResult> {
 			.map((proc) => (proc.error ? `${proc.label}: ${proc.error}` : null))
 			.filter((value): value is string => Boolean(value));
 
+		const concurrencyByLabel = new Map(
+			(queueInfo.queues ?? []).map((item) => [item.label, item.concurrency]),
+		);
+		const formatWorkers = (label: "media" | "description" | "visual", workers: number) => {
+			const concurrency = concurrencyByLabel.get(label);
+			return concurrency ? `${workers}×${concurrency}` : String(workers);
+		};
+
 		let status: ServiceHealthStatus = "healthy";
 		let summary = `${totalWorkers} worker${totalWorkers === 1 ? "" : "s"} online`;
 		if (errors.length === processes.length && totalWorkers === 0) {
@@ -237,9 +245,9 @@ async function probeQueues(): Promise<ServiceCheckResult> {
 			endpoint: redactConnectionUrl(queueInfo.connectionUrl),
 			latencyMs,
 			metrics: [
-				{ label: "Media workers", value: String(mediaProc?.workers ?? 0) },
-				{ label: "Desc workers", value: String(descProc?.workers ?? 0) },
-				{ label: "Visual workers", value: String(visualProc?.workers ?? 0) },
+				{ label: "Media workers", value: formatWorkers("media", mediaProc?.workers ?? 0) },
+				{ label: "Desc workers", value: formatWorkers("description", descProc?.workers ?? 0) },
+				{ label: "Visual workers", value: formatWorkers("visual", visualProc?.workers ?? 0) },
 				{ label: "Queued", value: queuedJobs.toLocaleString() },
 				{ label: "Active", value: activeJobs.toLocaleString() },
 				{ label: "Completed", value: queueInfo.counts.completed.toLocaleString() },

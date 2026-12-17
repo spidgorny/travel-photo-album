@@ -15,6 +15,11 @@ export function getThumbQueueUrl() {
 	);
 }
 
+export function getThumbWorkerConcurrency() {
+	const parsed = Number(process.env.BULLMQ_WORKER_CONCURRENCY ?? 2);
+	return Number.isInteger(parsed) && parsed > 0 ? parsed : 2;
+}
+
 export const thumbQueueName = process.env.THUMB_QUEUE_NAME?.trim() || "thumb-jobs";
 export const thumbQueuePrefix =
 	process.env.THUMB_QUEUE_PREFIX?.trim() || "travel-photo-album";

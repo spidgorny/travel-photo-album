@@ -31,6 +31,7 @@ interface StageCardData {
 	accent: "sky" | "cyan" | "amber" | "violet" | "emerald";
 	state: StageLoadState;
 	workers: number;
+	concurrency: number | null;
 	active: number;
 	waiting: number;
 	delayed: number;
@@ -117,6 +118,7 @@ export function PipelineFlow({ queue, throughputByQueue }: PipelineFlowProps) {
 		accent: "cyan",
 		state: scanLoad.state,
 		workers: scanWorkers,
+		concurrency: scanQueueInfo?.concurrency ?? 1,
 		active: activeScans,
 		waiting: waitingScans,
 		delayed: delayedScans,
@@ -175,6 +177,7 @@ export function PipelineFlow({ queue, throughputByQueue }: PipelineFlowProps) {
 			accent,
 			state: load.state,
 			workers,
+			concurrency: qInfo?.concurrency ?? null,
 			active: counts.active,
 			waiting: counts.waiting,
 			delayed: counts.delayed,
@@ -382,10 +385,21 @@ function PipelineStageCard({ stage }: { stage: StageCardData }) {
 
 			<dl className="mt-3 grid grid-cols-3 gap-2 text-center">
 				<div className="rounded-xl border border-white/8 bg-slate-950/50 px-2 py-1.5">
-					<dt className="text-[10px] uppercase tracking-[0.14em] text-slate-400">
+					<dt
+						className="truncate text-[10px] uppercase tracking-[0.14em] text-slate-400"
+						title={
+							stage.concurrency
+								? `${stage.workers} worker process(es) × concurrency ${stage.concurrency} = up to ${stage.workers * stage.concurrency} parallel jobs`
+								: undefined
+						}
+					>
 						Workers
 					</dt>
-					<dd className="mt-0.5 text-xs font-semibold text-white">{stage.workers}</dd>
+					<dd className="mt-0.5 text-xs font-semibold text-white">
+						{stage.concurrency
+							? `${stage.workers}×${stage.concurrency}`
+							: stage.workers}
+					</dd>
 				</div>
 				<div className="rounded-xl border border-white/8 bg-slate-950/50 px-2 py-1.5">
 					<dt

@@ -15,6 +15,11 @@ export function getDescriptionQueueUrl() {
 	);
 }
 
+export function getDescriptionWorkerConcurrency() {
+	const parsed = Number(process.env.DESCRIPTION_WORKER_CONCURRENCY ?? 1);
+	return Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
+}
+
 export const descriptionQueueName =
 	process.env.DESCRIPTION_QUEUE_NAME?.trim() || "description-jobs";
 export const descriptionQueuePrefix =

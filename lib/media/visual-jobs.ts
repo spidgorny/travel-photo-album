@@ -40,3 +40,8 @@ export function getVisualQueueUrl() {
 export function isVisualQueueConfigured() {
 	return getVisualQueueUrl().length > 0;
 }
+
+export function getVisualWorkerConcurrency() {
+	const parsed = Number(process.env.VISUAL_WORKER_CONCURRENCY ?? 2);
+	return Number.isInteger(parsed) && parsed > 0 ? parsed : 2;
+}

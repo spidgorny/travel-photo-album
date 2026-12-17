@@ -136,6 +136,7 @@ export interface QueueInfo {
 		connectionUrl: string | null;
 		name: string;
 		prefix: string;
+		concurrency?: number;
 		counts: QueueCounts;
 		averageSuccessfulJobTimeMs: number | null;
 		sampledSuccessfulJobs: number;

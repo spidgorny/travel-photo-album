@@ -4,13 +4,20 @@ import {
 	descriptionQueueName,
 	descriptionQueuePrefix,
 	getDescriptionQueueUrl,
+	getDescriptionWorkerConcurrency,
 } from "../media/description-jobs";
 import { getScanQueue, scanQueueName, scanQueuePrefix } from "../media/scan-queue";
 import { getThumbQueue } from "../media/thumb-queue";
-import { getThumbQueueUrl, thumbQueueName, thumbQueuePrefix } from "../media/thumb-jobs";
+import {
+	getThumbQueueUrl,
+	getThumbWorkerConcurrency,
+	thumbQueueName,
+	thumbQueuePrefix,
+} from "../media/thumb-jobs";
 import { getVisualQueue } from "../media/visual-queue";
 import {
 	getVisualQueueUrl,
+	getVisualWorkerConcurrency,
 	visualQueueName,
 	visualQueuePrefix,
 } from "../media/visual-jobs";
@@ -376,6 +383,7 @@ export async function getQueueInfo() {
 				connectionUrl: thumbQueueUrl || null,
 				name: scanQueueName,
 				prefix: scanQueuePrefix,
+				concurrency: 1,
 			}),
 			getSingleQueueInfo({
 				label: "media",
@@ -383,6 +391,7 @@ export async function getQueueInfo() {
 				connectionUrl: thumbQueueUrl || null,
 				name: thumbQueueName,
 				prefix: thumbQueuePrefix,
+				concurrency: getThumbWorkerConcurrency(),
 			}),
 			getSingleQueueInfo({
 				label: "description",
@@ -390,6 +399,7 @@ export async function getQueueInfo() {
 				connectionUrl: descriptionQueueUrl || null,
 				name: descriptionQueueName,
 				prefix: descriptionQueuePrefix,
+				concurrency: getDescriptionWorkerConcurrency(),
 			}),
 			getSingleQueueInfo({
 				label: "visual",
@@ -397,6 +407,7 @@ export async function getQueueInfo() {
 				connectionUrl: visualQueueUrl || null,
 				name: visualQueueName,
 				prefix: visualQueuePrefix,
+				concurrency: getVisualWorkerConcurrency(),
 			}),
 		])
 	).filter((queueInfo): queueInfo is NonNullable<typeof queueInfo> => Boolean(queueInfo));
@@ -457,12 +468,14 @@ async function getSingleQueueInfo({
 	connectionUrl,
 	name,
 	prefix,
+	concurrency,
 }: {
 	label: "scan" | "media" | "description" | "visual";
 	queue: Queue | null;
 	connectionUrl: string | null;
 	name: string;
 	prefix: string;
+	concurrency: number;
 }) {
 	if (!queue) {
 		return connectionUrl
@@ -472,6 +485,7 @@ async function getSingleQueueInfo({
 					connectionUrl,
 					name,
 					prefix,
+					concurrency,
 					counts: emptyQueueCounts(),
 					averageSuccessfulJobTimeMs: null,
 					sampledSuccessfulJobs: 0,
@@ -495,6 +509,7 @@ async function getSingleQueueInfo({
 		connectionUrl,
 		name,
 		prefix,
+		concurrency,
 		counts: {
 			waiting: counts.waiting ?? 0,
 			active: counts.active ?? 0,
