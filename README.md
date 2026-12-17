@@ -390,6 +390,29 @@ Media path checks reject escaping symlinks before filesystem access, but a
 concurrent process able to replace paths between the check and open can still
 race the check. Keep media roots writable only by trusted local processes.
 
+### Copy Kvrocks data to a server instance
+
+To seed a server Kvrocks from the local one, copy thumbnail blobs and KV
+metadata with the ingestion script (binary-safe `DUMP`/`RESTORE`, TTLs
+preserved, dry-run unless `--apply`):
+
+```bash
+# Preview how many keys would be copied / skipped
+pnpm ingest:kvrocks --target redis://<server-host>:6666
+
+# Copy (existing target keys are skipped; safe to re-run to resume)
+pnpm ingest:kvrocks --target redis://<server-host>:6666 --apply
+
+# Replace existing keys, or copy the whole source database
+pnpm ingest:kvrocks --target redis://<server-host>:6666 --apply --overwrite
+pnpm ingest:kvrocks --target redis://<server-host>:6666 --apply --all
+```
+
+The source defaults to `THUMB_KV_URL`/`REDIS_URL`; `--prefix` defaults to
+`THUMB_KV_PREFIX`. Stop local writers first if you need a consistent snapshot,
+and point the server processes at the server Kvrocks (`THUMB_KV_URL`) after
+the copy.
+
 ### Backfill missing perceptual hashes from stored thumbnails
 
 ```bash

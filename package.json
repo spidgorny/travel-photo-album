@@ -28,6 +28,7 @@
 		"migrate:metadata-v2": "tsx scripts/migrate-metadata-v2.ts",
 		"health-check": "tsx scripts/health-check.ts",
 		"download:siglip": "tsx scripts/download-siglip.ts",
+		"ingest:kvrocks": "tsx scripts/ingest-kvrocks.ts",
 		"test:siglip": "tsx scripts/test-siglip.ts"
 	},
 	"dependencies": {
