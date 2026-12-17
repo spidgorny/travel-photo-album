@@ -490,6 +490,8 @@ function MediaPipelineStepStatsCard({
 						Where media processing time goes, aggregated from the most recent{" "}
 						{formatNumber(sampledJobs)} completed jobs with pipeline timings. Parent step
 						durations have nested sub-steps subtracted, so shares do not double-count.
+						Rows are sorted by typical per-job share, so rare multi-minute video jobs do
+						not dominate the ordering; Total still shows their absolute time.
 					</p>
 				</div>
 				<div className="text-right">
@@ -514,11 +516,22 @@ function MediaPipelineStepStatsCard({
 								<th className="px-4 py-3 text-right">p95</th>
 								<th className="px-4 py-3 text-right">Max</th>
 								<th className="px-4 py-3 text-right">Total</th>
-								<th className="px-4 py-3 text-left">Share</th>
+								<th
+									className="px-4 py-3 text-left"
+									title="Median of this step's percentage of each sampled job (jobs without the step count as 0%)"
+								>
+									Typical share
+								</th>
 							</tr>
 						</thead>
 						<tbody className="divide-y divide-white/5 text-slate-200">
-							{steps.map((step) => (
+							{[...steps]
+								.sort(
+									(a, b) =>
+										b.typicalSharePercent - a.typicalSharePercent ||
+										b.totalDurationMs - a.totalDurationMs,
+								)
+								.map((step) => (
 								<tr key={step.id}>
 									<td className="px-4 py-3">
 										<div className="font-medium text-white">{step.label}</div>
@@ -542,16 +555,19 @@ function MediaPipelineStepStatsCard({
 									<td className="px-4 py-3 font-medium text-white text-right">
 										{formatDuration(step.totalDurationMs)}
 									</td>
-									<td className="px-4 py-3">
+									<td
+										className="px-4 py-3"
+										title={`Total-duration share ${step.sharePercent.toFixed(1)}%`}
+									>
 										<div className="flex min-w-36 items-center gap-2">
 											<div className="h-2 flex-1 overflow-hidden rounded-full bg-white/10">
 												<div
 													className="h-full rounded-full bg-gradient-to-r from-sky-500 to-cyan-300"
-													style={{ width: `${Math.max(0, Math.min(100, step.sharePercent))}%` }}
+													style={{ width: `${Math.max(0, Math.min(100, step.typicalSharePercent))}%` }}
 												/>
 											</div>
 											<span className="w-12 text-right font-mono text-xs text-slate-300">
-												{step.sharePercent.toFixed(1)}%
+												{step.typicalSharePercent.toFixed(1)}%
 											</span>
 										</div>
 									</td>

@@ -114,6 +114,7 @@ export interface QueuePipelineStepStat {
 	p95DurationMs: number | null;
 	maxDurationMs: number | null;
 	sharePercent: number;
+	typicalSharePercent: number;
 }
 
 export interface QueueInfo {

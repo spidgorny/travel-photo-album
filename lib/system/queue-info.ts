@@ -65,6 +65,7 @@ export interface QueuePipelineStepStat {
 	p95DurationMs: number | null;
 	maxDurationMs: number | null;
 	sharePercent: number;
+	typicalSharePercent: number;
 }
 
 interface RawPipelineStep {
@@ -222,6 +223,7 @@ export function summarizeMediaPipelineSteps(
 		totalDurationMs: number;
 		durationsMs: number[];
 		jobIds: Set<number>;
+		shareByJob: Map<number, number>;
 	};
 
 	const byCategory = new Map<string, Accumulator>();
@@ -229,6 +231,7 @@ export function summarizeMediaPipelineSteps(
 	for (const [jobIndex, job] of sortedJobs.entries()) {
 		const rawSteps = parsePipelineSteps(job.returnvalue);
 		let pendingNestedDurationMs = 0;
+		const jobCategoryDurations = new Map<string, number>();
 
 		const addContribution = (
 			category: PipelineStepCategory,
@@ -247,6 +250,7 @@ export function summarizeMediaPipelineSteps(
 					totalDurationMs: 0,
 					durationsMs: [],
 					jobIds: new Set<number>(),
+					shareByJob: new Map<number, number>(),
 				};
 				byCategory.set(category.id, acc);
 			}
@@ -264,6 +268,10 @@ export function summarizeMediaPipelineSteps(
 			const measuredDurationMs = Math.max(0, Number.isFinite(durationMs) ? durationMs : 0);
 			acc.totalDurationMs += measuredDurationMs;
 			acc.durationsMs.push(measuredDurationMs);
+			jobCategoryDurations.set(
+				category.id,
+				(jobCategoryDurations.get(category.id) ?? 0) + measuredDurationMs,
+			);
 		};
 
 		for (const rawStep of rawSteps) {
@@ -291,6 +299,18 @@ export function summarizeMediaPipelineSteps(
 			}
 			pendingNestedDurationMs = 0;
 		}
+
+		const jobTotalDurationMs = [...jobCategoryDurations.values()].reduce(
+			(sum, value) => sum + value,
+			0,
+		);
+		if (jobTotalDurationMs > 0) {
+			for (const [categoryId, durationMs] of jobCategoryDurations) {
+				byCategory
+					.get(categoryId)
+					?.shareByJob.set(jobIndex, (durationMs / jobTotalDurationMs) * 100);
+			}
+		}
 	}
 
 	const totalMeasuredMs = [...byCategory.values()].reduce(
@@ -301,6 +321,11 @@ export function summarizeMediaPipelineSteps(
 	const steps: QueuePipelineStepStat[] = [...byCategory.values()]
 		.map((acc) => {
 			const sortedDurations = [...acc.durationsMs].sort((a, b) => a - b);
+			const allJobShares = Array.from({ length: sortedJobs.length }, () => 0);
+			for (const [jobIndex, share] of acc.shareByJob) {
+				allJobShares[jobIndex] = share;
+			}
+			const sortedShares = [...allJobShares].sort((a, b) => a - b);
 			return {
 				id: acc.id,
 				label: acc.label,
@@ -324,6 +349,9 @@ export function summarizeMediaPipelineSteps(
 					? sortedDurations[sortedDurations.length - 1]
 					: null,
 				sharePercent: totalMeasuredMs > 0 ? (acc.totalDurationMs / totalMeasuredMs) * 100 : 0,
+				typicalSharePercent: sortedJobs.length
+					? getPercentile(sortedShares, 0.5)
+					: 0,
 			};
 		})
 		.sort((a, b) => b.totalDurationMs - a.totalDurationMs || a.label.localeCompare(b.label));

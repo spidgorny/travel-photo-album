@@ -156,4 +156,13 @@ test("summarizeMediaPipelineSteps separates nested sub-steps without double-coun
 	assert.equal(total, 713);
 	assert.ok(Math.abs(shareSum - 100) < 0.001);
 	assert.equal(result.steps[0].id, "thumbnail-resize");
+	// Typical share is the median per-job percentage across all sampled jobs
+	// (jobs without the step count as 0%), so rare long jobs cannot dominate it.
+	assert.ok(
+		Math.abs((byId.get("thumbnail-resize")?.typicalSharePercent ?? -1) - 23.04) < 0.05,
+	);
+	assert.ok(Math.abs((byId.get("phash")?.typicalSharePercent ?? -1) - 43.39) < 0.05);
+	assert.ok(
+		Math.abs((byId.get("source-read")?.typicalSharePercent ?? -1) - 7.68) < 0.05,
+	);
 });
