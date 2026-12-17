@@ -10,7 +10,7 @@ Index every media file under the collections listed in `config.json`, enrich it,
 2. **Thumbnail** — `sharp`/`ffmpeg` in `lib/media/thumb-store.ts`, written to Kvrocks (`THUMB_KV_*`, preferred) or `section.thumbPath` on disk.
 3. **Metadata** — EXIF/GPS/dimensions/dominant colour/pHash in `lib/media/file-meta.ts` + `lib/media/media-worker.ts`; reverse-geocoded city via `scripts/index-geolocation.ts`.
 4. **LLM enrichment** — Ollama vision captions mention scene, location cues and notable objects (`lib/media/image-description.ts`, own queue via `pnpm worker:description`); face identities come from the Python pipeline. There is no bounding-box object detector — "objects" means caption text.
-5. **Search** — descriptions + cities + person names are indexed into Typesense (`lib/search/search-index.ts`, `pnpm index:search`).
+5. **Search** — descriptions + cities + person names are indexed into Typesense (`lib/search/search-index.ts`, `pnpm index:search`). Optional SigLIP vectors are canonical in Kvrocks; Typesense is a disposable visual-search projection rebuildable with `pnpm visual:rebuild`.
 6. **UI** — folder tree + day gallery + lightbox over these results (`app/_components/`).
 
 Anything that speeds up browsing or enrichment for large archives is in scope; anything requiring a one-time ingestion into an asset database is not.

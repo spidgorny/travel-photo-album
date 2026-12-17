@@ -5,16 +5,19 @@ import { getStoredMetaDate } from "../media/file-meta.ts";
 import type { StoredDirectoryMetaEntry } from "../media/files-types.ts";
 import { joinContainedSectionPath } from "../media/files.ts";
 import {
-	ensureVisualCollection,
-	getVisualFingerprint,
+	exportLegacyVisualDocuments,
 	getVisualModelId,
-	upsertVisualDocument,
-	visualDocumentId,
+	importVisualDocuments,
+	recreateVisualCollection,
 	visualEmbedding,
+	upsertVisualDocument,
 } from "./visual-search.ts";
-
-const ensuredCollections = new Set<string>();
-
+import { visualDocumentId } from "./visual-document.ts";
+import {
+	scanStoredVisualRecords,
+	readStoredVisualRecord,
+	writeStoredVisualRecord,
+} from "./visual-store.ts";
 export interface StoredThumbLike {
 	kind: string;
 	buffer?: Buffer;
@@ -91,49 +94,106 @@ export async function indexVisualThumbnail({
 }): Promise<IndexVisualThumbnailResult> {
 	const resolvedModel = model ?? (await getVisualModelId());
 	const relative = filePath.join("/");
+	const id = visualDocumentId(section.name, relative);
 	const fingerprint = computeVisualFingerprint(resolvedModel, date, buffer);
+	let record = !force ? await readStoredVisualRecord(resolvedModel, id) : null;
+	let status: IndexVisualThumbnailResult["status"] = "indexed";
 
-	if (!force) {
-		const existingFingerprint = await getVisualFingerprint(
-			resolvedModel,
-			visualDocumentId(section.name, relative),
-		).catch(() => null);
-		if (existingFingerprint === fingerprint) {
-			return {
-				status: "unchanged",
-				model: resolvedModel,
-				dimensions: 0,
-				fingerprint,
-				embedding: null,
-			};
+	if (record?.fingerprint === fingerprint) {
+		status = "unchanged";
+	} else {
+		const embedding = await visualEmbedding("image", buffer.toString("base64"));
+		if (embedding.model_id !== resolvedModel) {
+			throw new Error("SigLIP model changed during vectorization");
 		}
+
+		// Kvrocks is authoritative: commit the complete vector and searchable
+		// metadata before attempting the disposable Typesense projection.
+		record = await writeStoredVisualRecord({
+			id,
+			modelId: resolvedModel,
+			sectionName: section.name,
+			filePath: relative,
+			date,
+			fingerprint,
+			vector: embedding.vector,
+		});
 	}
 
-	const embedding = await visualEmbedding("image", buffer.toString("base64"));
-	if (embedding.model_id !== resolvedModel) {
-		throw new Error("SigLIP model changed during vectorization");
+	if (!record) {
+		throw new Error("Visual vector record missing after Kvrocks persistence");
 	}
 
-	const collectionKey = `${resolvedModel}:${embedding.vector.length}`;
-	if (!ensuredCollections.has(collectionKey)) {
-		await ensureVisualCollection(resolvedModel, embedding.vector.length);
-		ensuredCollections.add(collectionKey);
-	}
-
-	await upsertVisualDocument(
-		resolvedModel,
-		section.name,
-		relative,
-		date,
-		fingerprint,
-		embedding.vector,
-	);
+	// Always upsert to Typesense, including unchanged Kvrocks records: this
+	// repairs a missing/recreated Typesense collection without rerunning SigLIP.
+	await upsertVisualDocument(record);
 
 	return {
-		status: "indexed",
+		status,
 		model: resolvedModel,
-		dimensions: embedding.vector.length,
+		dimensions: record.dimensions,
 		fingerprint,
-		embedding: embedding.vector,
+		embedding: record.vector,
 	};
+}
+
+export async function rebuildVisualTypesenseFromKvrocks(modelId?: string) {
+	const model = modelId ?? (await getVisualModelId());
+	const iterator = scanStoredVisualRecords(model)[Symbol.asyncIterator]();
+	const first = await iterator.next();
+	if (first.done || !first.value.length) {
+		// An empty Kvrocks registry is authoritative too: clear any orphaned Typesense
+		// projection so it cannot continue serving vectors that have no source record.
+		const probe = await visualEmbedding("text", "a photo");
+		await recreateVisualCollection(model, probe.vector.length);
+		return { model, records: 0 };
+	}
+
+	const dimensions = first.value[0].dimensions;
+	await recreateVisualCollection(model, dimensions);
+	let records = await importVisualDocuments(first.value);
+	while (true) {
+		const next = await iterator.next();
+		if (next.done) break;
+		records += await importVisualDocuments(next.value);
+	}
+	return { model, records };
+}
+
+export async function migrateLegacyTypesenseVisualsToKvrocks({
+	modelId,
+	limit = 0,
+	dryRun = true,
+}: {
+	modelId?: string;
+	limit?: number;
+	dryRun?: boolean;
+}) {
+	const model = modelId ?? (await getVisualModelId());
+	let scanned = 0;
+	let migrated = 0;
+	let skipped = 0;
+	for await (const document of exportLegacyVisualDocuments(model)) {
+		if (limit > 0 && scanned >= limit) break;
+		scanned += 1;
+		if (!document.embedding.length || !document.section_name || !document.file_path) {
+			skipped += 1;
+			continue;
+		}
+		if (dryRun) {
+			migrated += 1;
+			continue;
+		}
+		await writeStoredVisualRecord({
+			id: document.id,
+			modelId: model,
+			sectionName: document.section_name,
+			filePath: document.file_path,
+			date: document.date || "undated",
+			fingerprint: document.fingerprint || "legacy-typesense",
+			vector: document.embedding,
+		});
+		migrated += 1;
+	}
+	return { model, scanned, migrated, skipped, dryRun };
 }

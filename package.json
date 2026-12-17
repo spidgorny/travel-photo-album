@@ -17,6 +17,8 @@
 		"index:phash": "tsx scripts/index-phash.ts",
 		"index:search": "tsx scripts/index-search.ts",
 		"index:visual": "tsx scripts/index-visual.ts",
+		"visual:rebuild": "tsx scripts/rebuild-visual-index.ts",
+		"visual:migrate-to-kvrocks": "tsx scripts/migrate-visual-typesense-to-kvrocks.ts",
 		"warmup:thumbs": "tsx scripts/warmup-thumbnails.ts",
 		"benchmark:thumbs": "tsx scripts/benchmark-kv-thumbs.ts",
 		"descriptions:list": "tsx scripts/list-descriptions.ts",

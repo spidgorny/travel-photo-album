@@ -3,9 +3,64 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { test } from "node:test";
 import {
-	ensureVisualCollection, getVisualFingerprint, getVisualModelId, searchVisualLibrary,
-	upsertVisualDocument, visualDocumentId, visualEmbedding,
+	ensureVisualCollection,
+	getVisualFingerprint,
+	getVisualModelId,
+	searchVisualLibrary,
+	upsertVisualDocument,
+	visualDocumentId,
+	visualEmbedding,
 } from "../lib/search/visual-search.ts";
+import { getThumbKvClient } from "../lib/media/thumb-store.ts";
+import {
+	setVisualStoreClientProvider,
+	writeStoredVisualRecord,
+} from "../lib/search/visual-store.ts";
+
+function createVisualKvFake() {
+	const values = new Map<string, string>();
+	const sets = new Map<string, Set<string>>();
+	const client = {
+		multi() {
+			const commands: Array<() => void> = [];
+			const multi = {
+				set(key: string, value: string) {
+					commands.push(() => values.set(key, value));
+					return multi;
+				},
+				sAdd(key: string, member: string) {
+					commands.push(() => {
+						const set = sets.get(key) ?? new Set<string>();
+					set.add(member);
+					sets.set(key, set);
+					return set.size;
+					});
+					return multi;
+				},
+				async exec() {
+					commands.forEach((command) => command());
+				},
+			};
+			return multi;
+		},
+		async get(key: string) {
+			return values.get(key) ?? null;
+		},
+		async mGet(keys: string[]) {
+			return keys.map((key) => values.get(key) ?? null);
+		},
+		async sScan(key: string, cursor: number, options: { COUNT: number }) {
+			const members = [...(sets.get(key) ?? [])];
+			const page = members.slice(cursor, cursor + options.COUNT);
+			const next = cursor + page.length >= members.length ? 0 : cursor + page.length;
+			return { cursor: next, members: page };
+		},
+		async sCard(key: string) {
+			return sets.get(key)?.size ?? 0;
+		},
+	};
+	return client;
+}
 
 test("visual index and search use matching model identities and group ranked hits", async () => {
 	let schema: { name: string; fields: Array<{ name: string; num_dim?: number }> } | null = null;
@@ -52,6 +107,9 @@ test("visual index and search use matching model identities and group ranked hit
 	const address = server.address();
 	assert(address && typeof address !== "string");
 	const original = { ...process.env };
+	const originalKvProvider = getThumbKvClient;
+	const visualKv = createVisualKvFake();
+	setVisualStoreClientProvider(async () => visualKv as never);
 	process.env.TYPESENSE_URL = `http://127.0.0.1:${address.port}`;
 	process.env.TYPESENSE_API_KEY = "test";
 	process.env.SIGLIP_URL = process.env.TYPESENSE_URL;
@@ -61,17 +119,41 @@ test("visual index and search use matching model identities and group ranked hit
 		assert.equal(model, embedding.model_id);
 		await ensureVisualCollection(model, 3);
 		await assert.rejects(ensureVisualCollection(model, 4), /dimension/);
-		await upsertVisualDocument(model, "trip", "folder/a.jpg", "2026-01-01", "hash", embedding.vector);
-		await upsertVisualDocument(model, "trip", "folder/b.jpg", "2026-01-01", "hash2", embedding.vector);
+		const first = await writeStoredVisualRecord({
+			modelId: model,
+			sectionName: "trip",
+			filePath: "folder/a.jpg",
+			date: "2026-01-01",
+			fingerprint: "hash",
+			vector: embedding.vector,
+		});
+		const second = await writeStoredVisualRecord({
+			modelId: model,
+			sectionName: "trip",
+			filePath: "folder/b.jpg",
+			date: "2026-01-01",
+			fingerprint: "hash2",
+			vector: embedding.vector,
+		});
+		await upsertVisualDocument(first);
+		await upsertVisualDocument(second);
 		assert.equal(await getVisualFingerprint(model, visualDocumentId("trip", "folder/a.jpg")), "hash");
+		// Simulate stale/corrupt projection metadata: Typesense ranks by vector only;
+		// returned section/path/date must come from the Kvrocks canonical record.
+		const projectedFirst = documents.get(first.id)!;
+		projectedFirst.section_name = "stale-section";
+		projectedFirst.file_path = "stale/path.jpg";
+		documents.set(first.id, projectedFirst);
 		const groups = await searchVisualLibrary([{ id: 2, name: "trip" }], "beach");
 		assert.equal(groups.length, 1);
 		assert.equal(groups[0].matchingFileCount, 2);
 		assert.deepEqual(groups[0].previewFiles, ["folder/a.jpg", "folder/b.jpg"]);
+		assert.equal(groups[0].sectionName, "trip");
 		assert.deepEqual(await searchVisualLibrary([{ id: 2, name: "trip" }], "beach", 1, 2), []);
 		invalidEmbedding = true;
 		await assert.rejects(visualEmbedding("text", "beach"), /Invalid SigLIP embedding/);
 	} finally {
+		setVisualStoreClientProvider(originalKvProvider);
 		process.env = original;
 		server.close();
 		await once(server, "close");

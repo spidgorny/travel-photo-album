@@ -474,8 +474,12 @@ seconds (once per hour).
 ### Experimental SigLIP 2 visual search
 
 Visual search is separate from captions, people and locations. It uses
-`google/siglip2-base-patch16-224` image and text embeddings in a separate
-Typesense vector collection. Nothing is downloaded by the application: place
+`google/siglip2-base-patch16-224` image and text embeddings. **Kvrocks is the
+source of truth** for each SigLIP vector, model identity, source fingerprint,
+section, relative file path and date. Typesense contains a disposable kNN
+projection used only to rank queries; visual result metadata is resolved back
+from Kvrocks. Typesense can be recreated without reading original media or
+rerunning SigLIP. Nothing is downloaded by the application: place
 the complete model and processor files in a local directory first, then set
 `SIGLIP_MODEL_HOST_PATH` and `SIGLIP_MODEL_REVISION` in `.env`. Use the exact
 checkpoint revision as the latter. The directory must contain actual files,
@@ -492,12 +496,35 @@ docker compose --profile visual run --rm visual-indexer pnpm index:visual --sect
 
 The default limit is 200 discovered media files, not a random sample. Choose
 sections deliberately for a representative evaluation. Use `--all` instead of
-`--limit` only when ready to process a whole section. Repeated runs skip
-unchanged thumbnails; they never delete old vectors. The indexer reads stored
+`--limit` only when ready to process a whole section. The indexer reads stored
 Kvrocks or disk thumbnails, not original image pixels, and reports missing
 thumbnails. Disk thumbnail paths must also be mounted into the indexer container
-if they are outside the configured media bind. Videos use the existing default thumbnail frame. The actual
-thumbnail size and coverage depend on the previously generated variants.
+if they are outside the configured media bind. Videos use the default thumbnail
+frame. The thumbnail size and coverage depend on previously generated variants.
+
+Each generated vector is written to Kvrocks **before** Typesense is updated. If
+Typesense is deleted/corrupted or a sync fails, restore the search projection
+from Kvrocks without reopening media or re-running inference:
+
+```bash
+pnpm visual:rebuild
+```
+
+This recreates the active model's Typesense vector collection, then imports all
+stored vectors from Kvrocks. It temporarily makes visual search unavailable
+while the collection is rebuilt. For old installations that already have
+vectors in Typesense but not yet in Kvrocks, do a one-time migration **before**
+rebuilding or deleting that old collection:
+
+```bash
+pnpm visual:migrate-to-kvrocks                 # dry-run and count
+pnpm visual:migrate-to-kvrocks --apply          # copy vectors into Kvrocks
+pnpm visual:rebuild                             # recreate Typesense from Kvrocks
+```
+
+The migration reads Typesense only as a one-time legacy source. Afterward,
+normal reads and writes use Kvrocks as canonical storage; Typesense is only a
+search/ranking index. Back up Kvrocks before migration.
 
 Use the **Visual similarity** switch on `/search`; the existing caption search
 remains the default. Visual results group the top 250 retrieved thumbnails by
