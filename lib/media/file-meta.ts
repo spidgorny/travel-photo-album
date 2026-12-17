@@ -408,7 +408,10 @@ function normalizeFiniteNumber(value: unknown) {
 	return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-export async function listStoredMetaFilePaths(section: ConfigSection): Promise<string[][]> {
+export async function listStoredMetaFilePaths(
+	section: ConfigSection,
+	options: { includeLegacySearchRegistry?: boolean } = {},
+): Promise<string[][]> {
 	const client = await getThumbKvClient();
 	if (!client) {
 		return [];
@@ -418,11 +421,13 @@ export async function listStoredMetaFilePaths(section: ConfigSection): Promise<s
 	for (const member of await listV2MetadataFilePaths(section)) {
 		entries.add(member);
 	}
-	for (const registryKey of getSearchRegistryKeys(section)) {
-		const members = await client.sMembers(registryKey);
-		for (const member of members) {
-			if (typeof member === "string" && member.length > 0) {
-				entries.add(member);
+	if (options.includeLegacySearchRegistry !== false) {
+		for (const registryKey of getSearchRegistryKeys(section)) {
+			const members = await client.sMembers(registryKey);
+			for (const member of members) {
+				if (typeof member === "string" && member.length > 0) {
+					entries.add(member);
+				}
 			}
 		}
 	}

@@ -431,7 +431,15 @@ def load_people_index(
     with people_file.open("r", encoding="utf-8") as handle:
         raw_people = json.load(handle)
 
-    people_records = raw_people.get("people", raw_people) if isinstance(raw_people, dict) else raw_people
+    if isinstance(raw_people, dict):
+        if "people" in raw_people:
+            people_records = raw_people["people"]
+        elif len(raw_people) == 0:
+            people_records = []
+        else:
+            people_records = raw_people
+    else:
+        people_records = raw_people
     if not isinstance(people_records, list):
         raise ValueError("people file must be an array or an object with a people array")
 

@@ -11,6 +11,7 @@ import {
 } from "../media/file-meta.ts";
 import type { StoredDirectoryMetaEntry, StoredFaceMetadata } from "../media/files-types.ts";
 import { formatDayKey, getFileDate } from "../media/files.ts";
+import { getMetadataVersion } from "../media/metadata-dao.ts";
 import { getThumbKvClient } from "../media/thumb-store.ts";
 
 export interface SearchSection extends ConfigSection {
@@ -899,7 +900,13 @@ async function indexSectionFromStoredMetaRegistry(
 	accumulator: SectionAccumulator,
 	onProgress?: (event: RebuildSearchIndexProgress) => void,
 ) {
-	const filePaths = await listStoredMetaFilePaths(section);
+	// In v2 mode the v2 section registry is authoritative. Legacy search
+	// registries are keyed by historical section path aliases, which can
+	// collide when a section path is reused by another section; including them
+	// would also re-import unmigrated legacy data during every search rebuild.
+	const filePaths = await listStoredMetaFilePaths(section, {
+		includeLegacySearchRegistry: getMetadataVersion() === "1",
+	});
 	if (filePaths.length === 0) {
 		return false;
 	}
@@ -987,6 +994,18 @@ export async function countSearchEntries() {
 	return Number(collection.num_documents || 0);
 }
 
+export function previousDocsAreStaleSectionRemap(
+	previousDocs: ReadonlyArray<{ sectionName: string }>,
+	sectionName: string,
+) {
+	return (
+		previousDocs.length > 0 &&
+		previousDocs.every(
+			(doc) => doc.sectionName.length > 0 && doc.sectionName !== sectionName,
+		)
+	);
+}
+
 export async function rebuildSearchIndex(
 	sections: SearchSection[] = getDefaultSections(),
 	options:
@@ -1025,9 +1044,27 @@ export async function rebuildSearchIndex(
 			const previous = await searchCollection<Record<string, unknown>>(typesense.entriesCollection, {
 				q: "*",
 				filter_by: `section_id:=${section.id}`,
-				per_page: "1",
+				per_page: "250",
 			});
-			if (typeof previous.found !== "number" || previous.found > 0) {
+			const previousDocs =
+				previous.hits
+					?.map((hit) => fromTypesenseEntryDocument(hit.document || {}))
+					.filter((doc): doc is SearchEntryDocument => Boolean(doc)) || [];
+			const staleSectionRemap = previousDocsAreStaleSectionRemap(previousDocs, section.name);
+			if (staleSectionRemap) {
+				// Section IDs are positional in config.json. If only docs from a
+				// different section name share this ID, they are leftovers from an
+				// older config ordering rather than evidence that this section's
+				// metadata disappeared.
+				console.warn("search_indexer.section_id_remap", {
+					"search_indexer.result": "skipped",
+					"section.id": section.id,
+					"section.name": section.name,
+					"previous.section_names": [
+						...new Set(previousDocs.map((doc) => doc.sectionName)),
+					].join(","),
+				});
+			} else if (typeof previous.found !== "number" || previous.found > 0) {
 				throw new Error(`No metadata found for ${section.name}; search index was not changed`);
 			}
 		}
