@@ -41,6 +41,7 @@ interface StageCardData {
 	avgTimeMs: number | null;
 	currentFile?: string | null;
 	loadPercent: number;
+	stalled?: number;
 	statusNote?: string;
 }
 
@@ -187,6 +188,7 @@ export function PipelineFlow({ queue, throughputByQueue }: PipelineFlowProps) {
 			avgTimeMs: qInfo?.averageSuccessfulJobTimeMs ?? null,
 			currentFile: proc?.jobs[0]?.file ?? null,
 			loadPercent: load.loadPercent,
+			stalled: proc?.stalled ?? 0,
 			statusNote: proc?.error,
 		};
 	};
@@ -432,6 +434,12 @@ function PipelineStageCard({ stage }: { stage: StageCardData }) {
 			) : stage.failed > 0 ? (
 				<div className="mt-2.5 text-[11px] text-rose-300">
 					{stage.failed.toLocaleString()} failed · {stage.completed.toLocaleString()} completed
+				</div>
+			) : null}
+
+			{stage.stalled ? (
+				<div className="mt-2 text-[11px] text-amber-300">
+					{stage.stalled} possibly stalled (lock expired; will be requeued)
 				</div>
 			) : null}
 

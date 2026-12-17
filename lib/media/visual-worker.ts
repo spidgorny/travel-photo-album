@@ -26,7 +26,7 @@ import { Logger } from "../system/logger.ts";
 
 const logger = new Logger("visual-worker");
 const ensuredCollections = new Set<string>();
-const defaultVisualWorkerLockDurationMs = 5 * 60 * 1000;
+const defaultVisualWorkerLockDurationMs = 2 * 60 * 1000;
 
 export const visualWorkerJobNames = {
 	generateVisualEmbedding: visualJobActions.generateVisualEmbedding,

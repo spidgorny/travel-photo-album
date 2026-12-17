@@ -173,6 +173,7 @@ export function ProcessFooter() {
 										<p className="text-slate-400">
 											{queue.workers} connected · {queue.active} active ·{" "}
 											{queue.waiting} queued
+											{queue.stalled ? ` · ${queue.stalled} stalled` : ""}
 											{queue.jobs.length === 0 ? " · No active jobs." : ""}
 										</p>
 									)}

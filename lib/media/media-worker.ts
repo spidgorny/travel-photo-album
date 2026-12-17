@@ -45,7 +45,7 @@ readStoredSectionThumb,
 thumbnailTargetWidth,
 } from "../media/thumb-store.ts";
 
-const defaultWorkerLockDurationMs = 10 * 60 * 1000;
+const defaultWorkerLockDurationMs = 2 * 60 * 1000;
 const legacyEnsureSectionThumbJobName = "ensure-section-thumb";
 const jobRetryDelayMs = 60 * 60 * 1000;
 

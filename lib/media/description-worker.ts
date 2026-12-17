@@ -27,7 +27,7 @@ export const descriptionWorkerJobNames = {
 	generateImageDescription: descriptionJobActions.generateImageDescription,
 } as const;
 
-const defaultDescriptionWorkerLockDurationMs = 30 * 60 * 1000;
+const defaultDescriptionWorkerLockDurationMs = 10 * 60 * 1000;
 
 export function getDescriptionWorkerLockDurationMs() {
 	const parsedLockDuration = Number(

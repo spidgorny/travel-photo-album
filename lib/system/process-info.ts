@@ -8,6 +8,7 @@ export interface ProcessJob {
 	name: string;
 	file: string | null;
 	startedAt: number | null;
+	possiblyStalled?: boolean;
 	logs: string[];
 }
 
@@ -17,11 +18,29 @@ export interface ProcessQueue {
 	workers: number;
 	active: number;
 	waiting: number;
+	stalled?: number;
 	jobs: ProcessJob[];
 	error?: string;
 }
 
 const pendingReads = new Map<ProcessQueue["label"], Promise<ProcessQueue>>();
+
+// Mirrors the workers' lock-duration defaults (media/visual 2 min, description
+// 10 min). Workers renew locks automatically, so an active job older than its
+// lock duration without finishing is almost certainly stalled/orphaned.
+function getLockDurationMs(label: ProcessQueue["label"]) {
+	const defaults = { media: 120_000, description: 600_000, visual: 120_000 } as const;
+	const raw =
+		label === "media"
+			? process.env.BULLMQ_WORKER_LOCK_DURATION_MS
+			: label === "description"
+				? (process.env.DESCRIPTION_WORKER_LOCK_DURATION_MS ??
+					process.env.BULLMQ_WORKER_LOCK_DURATION_MS)
+				: (process.env.VISUAL_WORKER_LOCK_DURATION_MS ??
+					process.env.BULLMQ_WORKER_LOCK_DURATION_MS);
+	const parsed = Number(raw);
+	return Number.isInteger(parsed) && parsed >= 30_000 ? parsed : defaults[label];
+}
 
 function readWithTimeout(label: ProcessQueue["label"], queue: Queue | null) {
 	let pending = pendingReads.get(label);
@@ -73,7 +92,9 @@ async function getProcessQueue(
 		queue.getJobCounts("active", "waiting", "delayed"),
 		queue.getJobs(["active"], 0, 19, true),
 	]);
-	const visibleJobs = await Promise.all(
+	const lockDurationMs = getLockDurationMs(label);
+	const now = Date.now();
+	const detailedJobs: ProcessJob[] = await Promise.all(
 		jobs.map(async (job): Promise<ProcessJob> => {
 			const filePath: unknown = job.data?.filePath;
 			const file = Array.isArray(filePath)
@@ -84,15 +105,18 @@ async function getProcessQueue(
 					? filePath
 					: null;
 			const logs = job.id ? (await queue.getJobLogs(job.id, -20, -1)).logs : [];
+			const startedAt = job.processedOn ?? null;
 			return {
 				id: job.id ?? "",
 				name: job.name,
 				file: file || null,
-				startedAt: job.processedOn ?? null,
+				startedAt,
+				possiblyStalled: startedAt !== null && now - startedAt > lockDurationMs,
 				logs,
 			};
 		}),
 	);
+	const stalled = detailedJobs.filter((job) => job.possiblyStalled).length;
 	return {
 		label,
 		status:
@@ -104,7 +128,8 @@ async function getProcessQueue(
 		workers: workers.length,
 		active: counts.active ?? 0,
 		waiting: (counts.waiting ?? 0) + (counts.delayed ?? 0),
-		jobs: visibleJobs,
+		stalled,
+		jobs: detailedJobs,
 	};
 }
 
@@ -129,6 +154,7 @@ export async function getProcessInfo() {
 					workers: 0,
 					active: 0,
 					waiting: 0,
+					stalled: 0,
 					jobs: [],
 					error:
 						result.reason instanceof Error
