@@ -41,9 +41,10 @@ test("reloads changed config and reports invalid or missing files", async () => 
 		assert.throws(() => getConfig(), SyntaxError);
 		await writeFile(
 			configPath,
-			JSON.stringify({ sections: [{ name: "third" }] }),
+			JSON.stringify({ sections: [{ name: "third", thumbPath: "./data/thumbs" }] }),
 		);
 		assert.equal(getConfig().sections[0].name, "third");
+		assert.equal(getConfig().sections[0].thumbPath, undefined);
 		await rm(configPath);
 		assert.throws(() => getConfig(), /Unable to read config.json/);
 	} finally {

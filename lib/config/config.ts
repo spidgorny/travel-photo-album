@@ -115,15 +115,23 @@ function loadRawConfig(): string {
 	);
 }
 
+export function isDiskThumbPathEnabled() {
+	return process.env.ENABLE_DISK_THUMB_PATH?.trim() === "1";
+}
+
 export function resolveSection(section: RawConfigSection): ConfigSection {
 	const pathKey = getRuntimePathKey();
 	const resolvedPath = getPathCandidates(section, pathKey).find(
 		(candidate): candidate is string =>
 			typeof candidate === "string" && candidate.trim().length > 0,
 	);
+	const { thumbPath, ...rest } = section;
 
 	return {
-		...section,
+		...rest,
+		...(isDiskThumbPathEnabled() && typeof thumbPath === "string" && thumbPath.trim().length > 0
+			? { thumbPath: thumbPath.trim() }
+			: {}),
 		path: typeof resolvedPath === "string" ? resolvedPath.trim() : undefined,
 	};
 }

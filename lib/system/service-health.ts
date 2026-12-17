@@ -268,7 +268,8 @@ async function probeTypesense(): Promise<ServiceCheckResult> {
 	const host = process.env.TYPESENSE_HOST?.trim() || "";
 	const protocol = process.env.TYPESENSE_PROTOCOL?.trim() || "http";
 	const port = process.env.TYPESENSE_PORT?.trim() || "";
-	const textCollection = process.env.TYPESENSE_COLLECTION?.trim() || "travel-photo-album-media";
+	const entriesCollection =
+		process.env.TYPESENSE_ENTRIES_COLLECTION?.trim() || "photo_search_entries";
 	const baseUrl = (
 		process.env.TYPESENSE_URL?.trim() ||
 		(host ? `${protocol}://${host}${port ? `:${port}` : ""}` : "")
@@ -330,7 +331,7 @@ async function probeTypesense(): Promise<ServiceCheckResult> {
 					name?: string;
 					num_documents?: number;
 				}>;
-				const textCol = collections.find((item) => item.name === textCollection);
+				const textCol = collections.find((item) => item.name === entriesCollection);
 				const visualCols = collections.filter((item) => item.name?.startsWith("photo_visual_"));
 				const visualDocs = visualCols.reduce((sum, item) => sum + (item.num_documents ?? 0), 0);
 
