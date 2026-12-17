@@ -162,7 +162,7 @@ function summarizeOllamaResponse(rawBody: string) {
 	return truncateDetail(rawBody.replace(/\s+/g, " ").trim());
 }
 
-function truncateDetail(value: string, maxLength = 240) {
+function truncateDetail(value: string, maxLength = 2000) {
 	if (value.length <= maxLength) {
 		return value;
 	}

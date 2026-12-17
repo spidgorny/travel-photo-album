@@ -5,6 +5,7 @@ import useSWR from "swr";
 import { freshFetcher } from "../../lib/api/http";
 import { buildApiPath } from "./url-paths";
 import { VectorGlyph } from "./vector-glyph";
+import { Toast, type ToastMessage } from "./widget/toast";
 
 interface VisualVectorResponse {
 	available: boolean;
@@ -22,6 +23,18 @@ interface PhotoAiActionsProps {
 	isOpen: boolean;
 	isVideo?: boolean;
 	onDescriptionGenerated?: (description: string, model?: string) => void;
+}
+
+async function readJsonOrErrorText<T>(response: Response): Promise<T & { message?: string }> {
+	const text = await response.text();
+	if (!text) {
+		return {} as T & { message?: string };
+	}
+	try {
+		return JSON.parse(text) as T & { message?: string };
+	} catch {
+		return { message: text } as T & { message?: string };
+	}
 }
 
 export function PhotoAiActions({
@@ -47,10 +60,10 @@ export function PhotoAiActions({
 
 	const [isVectorizing, setIsVectorizing] = useState(false);
 	const [isCaptioning, setIsCaptioning] = useState(false);
-	const [actionError, setActionError] = useState<string | null>(null);
+	const [toast, setToast] = useState<ToastMessage | null>(null);
 
 	useEffect(() => {
-		setActionError(null);
+		setToast(null);
 	}, [photoPath, sectionName, folder]);
 
 	const runSiglip = useCallback(async () => {
@@ -58,16 +71,27 @@ export function PhotoAiActions({
 			return;
 		}
 		setIsVectorizing(true);
-		setActionError(null);
+		setToast(null);
 		try {
 			const response = await fetch(visualUrl, { method: "POST" });
-			const payload = (await response.json()) as VisualVectorResponse & { message?: string };
+			const payload = await readJsonOrErrorText<VisualVectorResponse>(response);
 			if (!response.ok) {
 				throw new Error(payload.message || `SigLIP 2 failed (${response.status})`);
 			}
 			await mutateVisual(payload, { revalidate: false });
+			setToast({
+				id: Date.now(),
+				variant: "success",
+				title: "SigLIP 2 vector saved",
+				message: `Stored ${payload.dimensions || payload.vector?.length || 0}-dimensional embedding.`,
+			});
 		} catch (error) {
-			setActionError(error instanceof Error ? error.message : "SigLIP 2 failed");
+			setToast({
+				id: Date.now(),
+				variant: "error",
+				title: "SigLIP 2 failed",
+				message: error instanceof Error ? error.message : String(error),
+			});
 		} finally {
 			setIsVectorizing(false);
 		}
@@ -78,22 +102,32 @@ export function PhotoAiActions({
 			return;
 		}
 		setIsCaptioning(true);
-		setActionError(null);
+		setToast(null);
 		try {
 			const response = await fetch(describeUrl, { method: "POST" });
-			const payload = (await response.json()) as {
+			const payload = await readJsonOrErrorText<{
 				description?: string;
 				model?: string;
-				message?: string;
-			};
+			}>(response);
 			if (!response.ok) {
 				throw new Error(payload.message || `Caption failed (${response.status})`);
 			}
 			if (typeof payload.description === "string") {
 				onDescriptionGenerated?.(payload.description, payload.model);
 			}
+			setToast({
+				id: Date.now(),
+				variant: "success",
+				title: payload.model ? `Caption generated (${payload.model})` : "Caption generated",
+				message: payload.description || "Description saved.",
+			});
 		} catch (error) {
-			setActionError(error instanceof Error ? error.message : "Caption failed");
+			setToast({
+				id: Date.now(),
+				variant: "error",
+				title: "Caption generation failed",
+				message: error instanceof Error ? error.message : String(error),
+			});
 		} finally {
 			setIsCaptioning(false);
 		}
@@ -106,15 +140,7 @@ export function PhotoAiActions({
 
 	return (
 		<div className="flex items-center gap-2">
-			{actionError ? (
-				<span
-					role="status"
-					title={actionError}
-					className="hidden max-w-[14rem] truncate rounded-lg border border-red-400/25 bg-red-500/10 px-2 py-1 text-xs text-red-200 sm:inline-block"
-				>
-					{actionError}
-				</span>
-			) : null}
+			<Toast toast={toast} onDismiss={() => setToast(null)} />
 			{savedVector ? (
 				<VectorGlyph vector={savedVector} model={visualData?.model} size={28} />
 			) : null}
