@@ -11,6 +11,11 @@ import {
 	descriptionJobActions,
 	isDescriptionQueueConfigured,
 } from "../media/description-jobs.ts";
+import { VisualQueue } from "../media/visual-queue.ts";
+import {
+	isVisualQueueConfigured,
+	visualJobActions,
+} from "../media/visual-jobs.ts";
 import {
 	buildImageMetaData,
 	buildPerceptualHashFromBuffer,
@@ -472,6 +477,11 @@ async function warmSectionThumb(payload) {
 		await runPipelineStep(steps, "queue description job", () =>
 			enqueueImageDescription(sectionId, section, filePath, variant, false),
 		);
+		if (isVisualQueueConfigured()) {
+			await runBestEffortPipelineStep(steps, "queue visual embedding job", () =>
+				enqueueVisualEmbedding(sectionId, section, filePath, variant, false),
+			);
+		}
 		return withPipeline({
 			action: mediaJobNames.warmSectionFile,
 			filePath: filePath.join("/"),
@@ -487,6 +497,11 @@ async function warmSectionThumb(payload) {
 			"skipped",
 			isDescriptionQueueConfigured() ? "description already present" : "description queue disabled",
 		);
+		if (isVisualQueueConfigured()) {
+			await runBestEffortPipelineStep(steps, "queue visual embedding job", () =>
+				enqueueVisualEmbedding(sectionId, section, filePath, variant, false),
+			);
+		}
 		return withPipeline({
 			action: mediaJobNames.warmSectionFile,
 			filePath: filePath.join("/"),
@@ -550,6 +565,13 @@ async function warmSectionThumb(payload) {
 		} else {
 			addPipelineStep(steps, "queue description job", "skipped", "description queue disabled");
 		}
+		if (isVisualQueueConfigured()) {
+			await runBestEffortPipelineStep(steps, "queue visual embedding job", () =>
+				enqueueVisualEmbedding(sectionId, section, filePath, variant, payload?.force ?? false),
+			);
+		} else {
+			addPipelineStep(steps, "queue visual embedding job", "skipped", "visual queue disabled");
+		}
 	} else {
 		if (!cachedMeta) {
 			const data = await runPipelineStep(steps, "probe video metadata", () =>
@@ -566,6 +588,11 @@ async function warmSectionThumb(payload) {
 			addPipelineStep(steps, "probe video metadata", "skipped", "metadata already present");
 		}
 		addPipelineStep(steps, "queue description job", "skipped", "not an image");
+		if (isVisualQueueConfigured()) {
+			await runBestEffortPipelineStep(steps, "queue visual embedding job", () =>
+				enqueueVisualEmbedding(sectionId, section, filePath, variant, payload?.force ?? false),
+			);
+		}
 	}
 	return withPipeline({
 		action: mediaJobNames.warmSectionFile,
@@ -573,6 +600,27 @@ async function warmSectionThumb(payload) {
 		kind: thumb.kind,
 		source: thumb.source,
 	}, steps);
+}
+
+async function enqueueVisualEmbedding(
+	sectionId,
+	section,
+	filePath,
+	variant,
+	force = false,
+) {
+	if (!isVisualQueueConfigured()) {
+		return null;
+	}
+	const queue = new VisualQueue();
+	return queue.enqueue({
+		action: visualJobActions.generateVisualEmbedding,
+		sectionId,
+		section,
+		filePath,
+		variant,
+		force,
+	});
 }
 
 async function enqueueImageDescription(

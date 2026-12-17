@@ -110,7 +110,7 @@ export interface QueueInfo {
 	averageSuccessfulJobTimeMs: number | null;
 	sampledSuccessfulJobs: number;
 	queues?: Array<{
-		label: "media" | "description";
+		label: "media" | "description" | "visual";
 		configured: boolean;
 		connectionUrl: string | null;
 		name: string;

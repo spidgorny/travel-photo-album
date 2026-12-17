@@ -21,6 +21,7 @@ services:
       BULLMQ_REDIS_URL: redis://redis:6379
       THUMB_QUEUE_URL: redis://redis:6379
       DESCRIPTION_QUEUE_URL: redis://redis:6379
+      VISUAL_QUEUE_URL: redis://redis:6379
       THUMB_QUEUE_NAME: thumb-jobs
       THUMB_QUEUE_PREFIX: travel-photo-album
       THUMB_TARGET_WIDTH: "256"
@@ -205,6 +206,67 @@ services:
         read_only: true
     command: ["pnpm", "index:visual"]
 
+  visual-worker:
+    profiles: ["visual"]
+    build:
+      context: .
+      dockerfile: docker/worker/Dockerfile
+    env_file:
+      - .env
+    command: pnpm run worker:visual
+    depends_on:
+      kvrocks:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      typesense:
+        condition: service_healthy
+      siglip:
+        condition: service_healthy
+    environment:
+      REDIS_URL: ${VISUAL_WORKER_REDIS_URL:-redis://kvrocks:6666}
+      THUMB_KV_URL: ${VISUAL_WORKER_THUMB_KV_URL:-redis://kvrocks:6666}
+      BULLMQ_REDIS_URL: ${VISUAL_WORKER_QUEUE_URL:-redis://redis:6379}
+      THUMB_QUEUE_URL: ${VISUAL_WORKER_QUEUE_URL:-redis://redis:6379}
+      VISUAL_QUEUE_URL: ${VISUAL_WORKER_QUEUE_URL:-redis://redis:6379}
+      VISUAL_QUEUE_NAME: ${VISUAL_QUEUE_NAME:-visual-jobs}
+      VISUAL_QUEUE_PREFIX: ${VISUAL_QUEUE_PREFIX:-travel-photo-album}
+      VISUAL_WORKER_CONCURRENCY: ${VISUAL_WORKER_CONCURRENCY:-2}
+      THUMB_KV_PREFIX: ${THUMB_KV_PREFIX:-travel-photo-album:thumb:v1}
+      THUMB_TARGET_WIDTH: ${THUMB_TARGET_WIDTH:-256}
+      TYPESENSE_PROTOCOL: ${VISUAL_WORKER_TYPESENSE_PROTOCOL:-${TYPESENSE_PROTOCOL:-http}}
+      TYPESENSE_HOST: ${VISUAL_WORKER_TYPESENSE_HOST:-typesense}
+      TYPESENSE_PORT: ${VISUAL_WORKER_TYPESENSE_PORT:-${TYPESENSE_PORT:-8108}}
+      TYPESENSE_API_KEY: ${VISUAL_WORKER_TYPESENSE_API_KEY:-${TYPESENSE_API_KEY:-change-me-typesense-key}}
+      SIGLIP_URL: ${VISUAL_WORKER_SIGLIP_URL:-http://siglip:8091}
+    restart: unless-stopped
+    volumes:
+      - ./data:/app/data
+      - type: bind
+        source: ${MEDIA_ROOT_HOST_PATH:-/Volumes/photo}
+        target: ${MEDIA_ROOT_CONTAINER_PATH:-/media/nas/photo}
+        read_only: true
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./lib
+          target: /app/lib
+        - action: sync+restart
+          path: ./scripts
+          target: /app/scripts
+        - action: sync+restart
+          path: ./config.json
+          target: /app/config.json
+        - action: sync+restart
+          path: ./.env
+          target: /app/.env
+        - action: rebuild
+          path: ./package.json
+        - action: rebuild
+          path: ./pnpm-lock.yaml
+        - action: rebuild
+          path: ./docker/worker/Dockerfile
+
   media-worker:
     build:
       context: .
@@ -225,6 +287,7 @@ services:
       BULLMQ_REDIS_URL: ${MEDIA_WORKER_BULLMQ_REDIS_URL:-redis://redis:6379}
       THUMB_QUEUE_URL: ${MEDIA_WORKER_THUMB_QUEUE_URL:-redis://redis:6379}
       DESCRIPTION_QUEUE_URL: ${MEDIA_WORKER_DESCRIPTION_QUEUE_URL:-redis://redis:6379}
+      VISUAL_QUEUE_URL: ${MEDIA_WORKER_VISUAL_QUEUE_URL:-redis://redis:6379}
       THUMB_QUEUE_NAME: ${THUMB_QUEUE_NAME:-thumb-jobs}
       THUMB_QUEUE_PREFIX: ${THUMB_QUEUE_PREFIX:-travel-photo-album}
       BULLMQ_WORKER_CONCURRENCY: ${BULLMQ_WORKER_CONCURRENCY:-2}
@@ -286,6 +349,7 @@ services:
       BULLMQ_REDIS_URL: ${DESCRIPTION_WORKER_BULLMQ_REDIS_URL:-redis://redis:6379}
       THUMB_QUEUE_URL: ${DESCRIPTION_WORKER_THUMB_QUEUE_URL:-redis://redis:6379}
       DESCRIPTION_QUEUE_URL: ${DESCRIPTION_WORKER_QUEUE_URL:-redis://redis:6379}
+      VISUAL_QUEUE_URL: ${DESCRIPTION_WORKER_VISUAL_QUEUE_URL:-redis://redis:6379}
       DESCRIPTION_QUEUE_NAME: ${DESCRIPTION_QUEUE_NAME:-description-jobs}
       DESCRIPTION_QUEUE_PREFIX: ${DESCRIPTION_QUEUE_PREFIX:-travel-photo-album}
       DESCRIPTION_WORKER_CONCURRENCY: ${DESCRIPTION_WORKER_CONCURRENCY:-1}
@@ -355,6 +419,7 @@ services:
       BULLMQ_REDIS_URL: ${SEARCH_INDEXER_BULLMQ_REDIS_URL:-redis://redis:6379}
       THUMB_QUEUE_URL: ${SEARCH_INDEXER_BULLMQ_REDIS_URL:-redis://redis:6379}
       DESCRIPTION_QUEUE_URL: ${SEARCH_INDEXER_BULLMQ_REDIS_URL:-redis://redis:6379}
+      VISUAL_QUEUE_URL: ${SEARCH_INDEXER_BULLMQ_REDIS_URL:-redis://redis:6379}
       THUMB_QUEUE_PREFIX: ${THUMB_QUEUE_PREFIX:-travel-photo-album}
       SEARCH_INDEX_INTERVAL_SECONDS: ${SEARCH_INDEX_INTERVAL_SECONDS:-3600}
       REDIS_FOLDER_CACHE_TTL_SECONDS: ${REDIS_FOLDER_CACHE_TTL_SECONDS:-0}

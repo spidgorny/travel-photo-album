@@ -206,7 +206,9 @@ async function probeQueues(): Promise<ServiceCheckResult> {
 
 		const mediaProc = processes.find((p) => p.label === "media");
 		const descProc = processes.find((p) => p.label === "description");
-		const totalWorkers = (mediaProc?.workers ?? 0) + (descProc?.workers ?? 0);
+		const visualProc = processes.find((p) => p.label === "visual");
+		const totalWorkers =
+			(mediaProc?.workers ?? 0) + (descProc?.workers ?? 0) + (visualProc?.workers ?? 0);
 		const activeJobs = queueInfo.counts.active;
 		const queuedJobs = queueInfo.counts.waiting + queueInfo.counts.delayed;
 		const failedJobs = queueInfo.counts.failed;
@@ -237,6 +239,7 @@ async function probeQueues(): Promise<ServiceCheckResult> {
 			metrics: [
 				{ label: "Media workers", value: String(mediaProc?.workers ?? 0) },
 				{ label: "Desc workers", value: String(descProc?.workers ?? 0) },
+				{ label: "Visual workers", value: String(visualProc?.workers ?? 0) },
 				{ label: "Queued", value: queuedJobs.toLocaleString() },
 				{ label: "Active", value: activeJobs.toLocaleString() },
 				{ label: "Completed", value: queueInfo.counts.completed.toLocaleString() },

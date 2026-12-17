@@ -1,6 +1,7 @@
 import type { Queue } from "bullmq";
 import { getDescriptionQueue } from "../media/description-queue";
 import { getThumbQueue } from "../media/thumb-queue";
+import { getVisualQueue } from "../media/visual-queue";
 
 export interface ProcessJob {
 	id: string;
@@ -11,7 +12,7 @@ export interface ProcessJob {
 }
 
 export interface ProcessQueue {
-	label: "media" | "description";
+	label: "media" | "description" | "visual";
 	status: "running" | "idle" | "unavailable";
 	workers: number;
 	active: number;
@@ -108,19 +109,22 @@ async function getProcessQueue(
 }
 
 export async function getProcessInfo() {
-	const [media, description] = await Promise.all([
+	const [media, description, visual] = await Promise.all([
 		getThumbQueue(),
 		getDescriptionQueue(),
+		getVisualQueue(),
 	]);
+	const labels: Array<ProcessQueue["label"]> = ["media", "description", "visual"];
 	const queues = await Promise.allSettled([
 		readWithTimeout("media", media),
 		readWithTimeout("description", description),
+		readWithTimeout("visual", visual),
 	]);
 	return queues.map((result, index): ProcessQueue =>
 		result.status === "fulfilled"
 			? result.value
 			: {
-					label: index === 0 ? "media" : "description",
+					label: labels[index] ?? "media",
 					status: "unavailable",
 					workers: 0,
 					active: 0,

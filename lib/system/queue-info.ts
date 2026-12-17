@@ -7,6 +7,12 @@ import {
 } from "../media/description-jobs";
 import { getThumbQueue } from "../media/thumb-queue";
 import { thumbQueueName, thumbQueuePrefix, thumbQueueUrl } from "../media/thumb-jobs";
+import { getVisualQueue } from "../media/visual-queue";
+import {
+	getVisualQueueUrl,
+	visualQueueName,
+	visualQueuePrefix,
+} from "../media/visual-jobs";
 
 const queueCountTypes = [
 	"waiting",
@@ -34,9 +40,11 @@ type QueueTimingStats = {
 };
 
 export async function getQueueInfo() {
-	const [thumbQueue, descriptionQueue] = await Promise.all([
+	const visualQueueUrl = getVisualQueueUrl();
+	const [thumbQueue, descriptionQueue, visualQueue] = await Promise.all([
 		getThumbQueue(),
 		getDescriptionQueue(),
+		getVisualQueue(),
 	]);
 
 	const queueInfos = (
@@ -55,15 +63,22 @@ export async function getQueueInfo() {
 				name: descriptionQueueName,
 				prefix: descriptionQueuePrefix,
 			}),
+			getSingleQueueInfo({
+				label: "visual",
+				queue: visualQueue,
+				connectionUrl: visualQueueUrl || null,
+				name: visualQueueName,
+				prefix: visualQueuePrefix,
+			}),
 		])
 	).filter((queueInfo): queueInfo is NonNullable<typeof queueInfo> => Boolean(queueInfo));
 
 	if (queueInfos.length === 0) {
 		return {
 			configured: false,
-			connectionUrl: thumbQueueUrl || descriptionQueueUrl || null,
-			name: [thumbQueueName, descriptionQueueName].filter(Boolean).join(", "),
-			prefix: [thumbQueuePrefix, descriptionQueuePrefix].filter(Boolean).join(", "),
+			connectionUrl: thumbQueueUrl || descriptionQueueUrl || visualQueueUrl || null,
+			name: [thumbQueueName, descriptionQueueName, visualQueueName].filter(Boolean).join(", "),
+			prefix: [thumbQueuePrefix, descriptionQueuePrefix, visualQueuePrefix].filter(Boolean).join(", "),
 			counts: emptyQueueCounts(),
 			totalQueued: 0,
 			totalProcessed: 0,
@@ -86,7 +101,7 @@ export async function getQueueInfo() {
 		connectionUrl:
 			queueInfos.length === 1
 				? queueInfos[0]?.connectionUrl ?? null
-				: [thumbQueueUrl, descriptionQueueUrl].filter(Boolean).join(", "),
+				: [thumbQueueUrl, descriptionQueueUrl, visualQueueUrl].filter(Boolean).join(", "),
 		name: queueInfos.map((queueInfo) => queueInfo.name).join(", "),
 		prefix: queueInfos.map((queueInfo) => queueInfo.prefix).join(", "),
 		counts,
@@ -108,7 +123,7 @@ async function getSingleQueueInfo({
 	name,
 	prefix,
 }: {
-	label: "media" | "description";
+	label: "media" | "description" | "visual";
 	queue: Queue | null;
 	connectionUrl: string | null;
 	name: string;
