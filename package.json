@@ -25,7 +25,8 @@
 		"queue:scan": "tsx scripts/enqueue-collection-scan.ts",
 		"migrate:thumb-keys": "tsx scripts/migrate-thumb-keys.ts",
 		"migrate:metadata-v2": "tsx scripts/migrate-metadata-v2.ts",
-		"health-check": "tsx scripts/health-check.ts"
+		"health-check": "tsx scripts/health-check.ts",
+		"test:siglip": "tsx scripts/test-siglip.ts"
 	},
 	"dependencies": {
 		"@jsdevtools/readdir-enhanced": "^6.0.4",

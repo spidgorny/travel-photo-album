@@ -9,7 +9,7 @@ from pathlib import Path
 
 import torch
 from PIL import Image
-from transformers import AutoProcessor, Siglip2Model
+from transformers import AutoModel, AutoProcessor
 
 MODEL_PATH = os.environ.get("SIGLIP_MODEL_PATH", "/models/siglip2")
 REVISION = os.environ.get("SIGLIP_MODEL_REVISION", "").strip()
@@ -32,7 +32,7 @@ versions = ":".join(
 MODEL_ID = f"siglip2-base-patch16-224:{REVISION}:{versions}:{digest.hexdigest()}"
 torch.set_num_threads(int(os.environ.get("SIGLIP_THREADS", "2")))
 processor = AutoProcessor.from_pretrained(MODEL_PATH, local_files_only=True)
-model = Siglip2Model.from_pretrained(MODEL_PATH, local_files_only=True).eval()
+model = AutoModel.from_pretrained(MODEL_PATH, local_files_only=True).eval()
 
 
 def vector(features):
