@@ -378,6 +378,18 @@ pnpm worker:visual
 pnpm worker:faces
 ```
 
+### Quick queue view in the terminal
+
+For a lightweight interactive view of the same queues shown on `/queues`:
+
+```bash
+pnpm queues:tui
+docker compose exec media-worker pnpm queues:tui
+pnpm queues:tui --once --no-color
+```
+
+The TUI shows every stage's busy/load bar, workers×concurrency, active/waiting/delayed/failed/completed counts, finished/min throughput, average success time, and currently active files. Press `q` to quit, `r` to refresh immediately, or `p` to pause auto-refresh.
+
 ### Backfill geolocation from stored GPS
 
 ```bash

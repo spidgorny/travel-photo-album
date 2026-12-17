@@ -26,6 +26,8 @@
 		"worker:description": "tsx scripts/description-worker.ts",
 		"worker:visual": "tsx scripts/visual-worker.ts",
 		"worker:faces": "tsx scripts/face-worker.ts",
+		"queues:tui": "tsx scripts/queue-tui.ts",
+		"tui": "tsx scripts/queue-tui.ts",
 		"queue:faces": "tsx scripts/enqueue-face-jobs.ts",
 		"queue:scan": "tsx scripts/enqueue-collection-scan.ts",
 		"migrate:thumb-keys": "tsx scripts/migrate-thumb-keys.ts",
