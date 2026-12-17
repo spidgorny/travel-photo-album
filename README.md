@@ -311,15 +311,18 @@ pnpm benchmark:thumbs --width 100 --delay-ms 100
 
 ### Face indexing and person-name search
 
-Use the separate Python pipeline when you want face detection or person-name search without mixing Python into the Node runtime.
+Face detection runs in its own optional queue (`face-jobs`) and worker so its CPU, memory, and NAS reads are tunable independently from media, captions, and visual vectors. The media worker enqueues image files after metadata/thumbnails are available; face jobs can also be backfilled for existing archives.
 
-1. Sync the Python dependencies with `uv`:
+Start the Dockerized faces profile (the Python image contains the pinned InsightFace/ONNX dependencies and a model cache volume):
 
 ```bash
-uv sync
+docker compose --profile faces up -d face-worker
+docker compose --profile faces run --rm face-indexer pnpm queue:faces --section "collection-name" --limit 100
 ```
 
-2. Optionally create a people file with reference images:
+Defaults are intentionally conservative (`FACE_WORKER_CONCURRENCY=1`). The first start downloads the InsightFace `buffalo_l` model pack into the `face_model_cache` volume; nothing is bundled into the image or app. Override settings in `.env`: `FACE_MODEL`, `FACE_PROVIDERS`, `FACE_MATCH_THRESHOLD`, `FACE_SOURCE_MODE` (`original` by default, or `thumbnail` to read stored thumbnails instead of NAS originals when tiny-face recall is acceptable), `FACE_WORKER_CONCURRENCY`, `FACE_PEOPLE_FILE`, and `FACE_PEOPLE_HOST_PATH` (bind-mounted read-only).
+
+Optionally create a people file with reference images for identity matching. Mount it read-only into the face worker:
 
 ```json
 {
@@ -336,19 +339,28 @@ uv sync
 }
 ```
 
-3. Run the indexer against one collection or the whole library:
+Without a people file, faces are still detected and stored without names; person-name search requires matching reference images.
+
+Local development and backfill entry points:
 
 ```bash
-uv run python scripts/index-faces.py --section 4 --people-file ./people.json
-uv run python scripts/index-faces.py --people-file ./people.json --force
+uv sync
+uv run python scripts/index-faces.py --section 4 --people-file ./people.json   # maintenance script
+pnpm queue:faces --section 4 --limit 100                                      # resumable queue backfill
+pnpm queue:faces --force                                                      # re-analyze all sections
+pnpm worker:faces                                                             # run the queue worker directly
 ```
 
-The script writes InsightFace results into Kvrocks under a dedicated face namespace. The app and search indexer then read `personNames` from Kvrocks, so searching for a known person name works after you rerun `pnpm index:search`.
+`pnpm queue:faces` skips files that already have face metadata in Kvrocks (unless `--force` is passed), so it is resumable. The queue worker persists face metadata in Kvrocks **before** updating the Typesense text entry's `person_names`, then retries Typesense projection updates without rerunning InsightFace. Full `pnpm index:search` rebuilds also merge face records. The standalone Python script remains available as a maintenance entry point; prefer the queue path for normal operation so Typesense stays synchronized immediately.
 
-Optional flags:
+Face embeddings are stored only in local Kvrocks and are read back/logged without the raw embedding arrays. Keep the deployment LAN-only, back up/encrypt Kvrocks appropriately, and never expose service ports publicly. To clear and rebuild face metadata (after backing up Kvrocks):
 
-- `--force`
-- `--force-rotated`
+```bash
+redis-cli -p 6666 --scan --pattern 'travel-photo-album:thumb:v1:face-*' | xargs -r redis-cli -p 6666 del
+pnpm queue:faces --force --limit 100
+```
+
+**Model weights and licensing:** the InsightFace Python package and its pretrained model packs have separate licenses. Verify that the selected model license permits your intended use before downloading or redistributing weights; the library license alone does not cover the model.
 
 ### Queue a full collection scan
 
@@ -362,6 +374,8 @@ docker compose run --rm media-worker pnpm queue:scan 5
 ```bash
 pnpm worker:media
 pnpm worker:description
+pnpm worker:visual
+pnpm worker:faces
 ```
 
 ### Backfill geolocation from stored GPS

@@ -278,7 +278,9 @@ function buildSearchEntryInput(
 
 	const fileName = path.posix.basename(filePath);
 	const inferredDate = getFileDate(trimString(record.baseName) || fileName, null);
-	const date = trimString(fileMeta.date) || (inferredDate ? formatDayKey(inferredDate) : fallbackDate);
+	const date =
+		trimString(fileMeta.date) ||
+		(inferredDate ? formatDayKey(inferredDate) : fallbackDate ?? "undated");
 	if (!date) {
 		return null;
 	}
@@ -1107,6 +1109,51 @@ export async function rebuildSearchIndex(
 	return await countSearchEntries();
 }
 
+async function upsertSearchEntryInput(
+	typesense: TypesenseConfig,
+	entryInput: SearchIndexEntryInput,
+) {
+	await ensureCollections();
+
+	const document = toSearchEntryDocument(entryInput);
+	const previousDocument = await getDocumentById<Record<string, unknown>>(
+		typesense.entriesCollection,
+		document.id,
+	);
+	const previousEntry = previousDocument
+		? fromTypesenseEntryDocument(previousDocument)
+		: null;
+
+	await importDocuments(typesense.entriesCollection, [toTypesenseEntryDocument(document)]);
+	await refreshGroupSummary(document.sectionId, document.groupKey);
+	if (previousEntry && previousEntry.groupKey !== document.groupKey) {
+		await refreshGroupSummary(previousEntry.sectionId, previousEntry.groupKey);
+	}
+}
+
+async function deleteSearchEntryForFile(
+	typesense: TypesenseConfig,
+	section: SearchSection,
+	filePath: string,
+) {
+	if (!(await collectionExists(typesense.entriesCollection))) {
+		return;
+	}
+	const documentId = buildDocumentId(section.id, filePath);
+	const previousDocument = await getDocumentById<Record<string, unknown>>(
+		typesense.entriesCollection,
+		documentId,
+	);
+	if (!previousDocument) {
+		return;
+	}
+	const previousEntry = fromTypesenseEntryDocument(previousDocument);
+	await deleteDocumentById(typesense.entriesCollection, documentId);
+	if (previousEntry) {
+		await refreshGroupSummary(previousEntry.sectionId, previousEntry.groupKey);
+	}
+}
+
 export async function upsertSearchEntryFromStoredMeta(
 	section: SearchSection,
 	filePath: string[],
@@ -1125,22 +1172,32 @@ export async function upsertSearchEntryFromStoredMeta(
 		return;
 	}
 
-	await ensureCollections();
+	await upsertSearchEntryInput(typesense, entryInput);
+}
 
-	const document = toSearchEntryDocument(entryInput);
-	const previousDocument = await getDocumentById<Record<string, unknown>>(
-		typesense.entriesCollection,
-		document.id,
-	);
-	const previousEntry = previousDocument
-		? fromTypesenseEntryDocument(previousDocument)
-		: null;
-
-	await importDocuments(typesense.entriesCollection, [toTypesenseEntryDocument(document)]);
-	await refreshGroupSummary(document.sectionId, document.groupKey);
-	if (previousEntry && previousEntry.groupKey !== document.groupKey) {
-		await refreshGroupSummary(previousEntry.sectionId, previousEntry.groupKey);
+/**
+ * Re-reads a file's metadata (including face data stored in Kvrocks) and
+ * refreshes its Typesense text entry. Removes the entry when no searchable
+ * description/location/people remain, so renamed people or "no known people"
+ * results do not leave stale `person_names` behind.
+ */
+export async function syncSearchEntryFromStoredFile(
+	section: SearchSection,
+	filePath: string[],
+): Promise<"updated" | "removed" | "unconfigured"> {
+	const typesense = getTypesenseConfig();
+	if (!typesense) {
+		return "unconfigured";
 	}
+	const normalizedFilePath = filePath.join("/");
+	const fileMeta = (await readStoredMetaForFile(section, filePath)) ?? { COMPUTED: {} };
+	const entryInput = buildSearchEntryInput(section, normalizedFilePath, fileMeta);
+	if (!entryInput) {
+		await deleteSearchEntryForFile(typesense, section, normalizedFilePath);
+		return "removed";
+	}
+	await upsertSearchEntryInput(typesense, entryInput);
+	return "updated";
 }
 
 export async function searchIndexedLibrary(

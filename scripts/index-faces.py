@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
 import hashlib
 import json
@@ -85,6 +86,14 @@ def parse_args() -> argparse.Namespace:
         default=0.45,
         help="Minimum cosine similarity for a known-person match (default: 0.45).",
     )
+    parser.add_argument(
+        "--worker",
+        action="store_true",
+        help=(
+            "Run as a persistent JSON-lines worker for the Node face worker. "
+            "Reads analysis requests from stdin and writes responses to stdout."
+        ),
+    )
     return parser.parse_args()
 
 
@@ -92,6 +101,9 @@ def main() -> int:
     args = parse_args()
     repo_root = Path(__file__).resolve().parent.parent
     load_dotenv(repo_root / ".env")
+
+    if args.worker:
+        return run_worker(args)
 
     kv_url = os.environ.get("THUMB_KV_URL", "").strip()
     if not kv_url:
@@ -106,10 +118,7 @@ def main() -> int:
         print("No matching sections found", file=sys.stderr)
         return 1
 
-    providers = [provider.strip() for provider in args.providers.split(",") if provider.strip()]
-    analysis = FaceAnalysis(name=args.model, providers=providers)
-    analysis.prepare(ctx_id=args.ctx_id, det_size=(args.det_size, args.det_size))
-
+    analysis = create_analysis(args)
     people_index = load_people_index(
         analysis,
         Path(args.people_file).expanduser() if args.people_file else None,
@@ -158,6 +167,87 @@ def main() -> int:
                 return 0
 
     print(f"done processed={processed} indexed={indexed} skipped={skipped}")
+    return 0
+
+
+def create_analysis(args: argparse.Namespace) -> FaceAnalysis:
+    providers = [provider.strip() for provider in args.providers.split(",") if provider.strip()]
+    analysis = FaceAnalysis(name=args.model, providers=providers)
+    analysis.prepare(ctx_id=args.ctx_id, det_size=(args.det_size, args.det_size))
+    return analysis
+
+
+def run_worker(args: argparse.Namespace) -> int:
+    # Keep stdout exclusive to the JSON-lines protocol. Libraries such as
+    # InsightFace may print during model download/initialization, so redirect
+    # fd 1 (and Python's sys.stdout) to stderr and write protocol frames through
+    # a duplicated descriptor.
+    protocol_fd = os.dup(1)
+    os.dup2(2, 1)
+    protocol = os.fdopen(protocol_fd, "w", encoding="utf-8", buffering=1)
+    sys.stdout = sys.stderr
+
+    def emit(payload: dict[str, Any]) -> None:
+        protocol.write(json.dumps(payload, separators=(",", ":")) + "\n")
+        protocol.flush()
+
+    try:
+        analysis = create_analysis(args)
+        people_index = load_people_index(
+            analysis,
+            Path(args.people_file).expanduser() if args.people_file else None,
+        )
+    except Exception as error:  # noqa: BLE001
+        emit({"ready": False, "error": str(error)})
+        return 1
+
+    emit({"ready": True, "model": args.model, "people": len(people_index)})
+
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        request_id: Any = None
+        try:
+            request = json.loads(line)
+            if not isinstance(request, dict):
+                raise ValueError("request must be a JSON object")
+            request_id = request.get("id")
+            relative_parts = request.get("relativeParts")
+            if (
+                not isinstance(relative_parts, list)
+                or not relative_parts
+                or not all(isinstance(part, str) and part for part in relative_parts)
+            ):
+                raise ValueError("relativeParts must be a non-empty array of strings")
+
+            image: np.ndarray | None = None
+            image_base64 = request.get("imageBase64")
+            image_path = request.get("imagePath")
+            if isinstance(image_base64, str) and image_base64:
+                raw = base64.b64decode(image_base64)
+                image = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+                if image is None:
+                    raise RuntimeError("unable to decode image")
+            elif isinstance(image_path, str) and image_path:
+                image = cv2.imread(image_path)
+                if image is None:
+                    raise RuntimeError("unable to read image")
+            else:
+                raise ValueError("imagePath or imageBase64 is required")
+
+            result = analyze_decoded_image(
+                analysis,
+                args.model,
+                image,
+                relative_parts,
+                people_index,
+                args.match_threshold,
+            )
+            emit({"id": request_id, "ok": True, "data": result})
+        except Exception as error:  # noqa: BLE001
+            emit({"id": request_id, "ok": False, "error": str(error)})
+
     return 0
 
 
@@ -246,7 +336,24 @@ def analyze_image(
     image = cv2.imread(str(image_path))
     if image is None:
         raise RuntimeError("unable to read image")
+    return analyze_decoded_image(
+        analysis,
+        model_name,
+        image,
+        relative_parts,
+        people_index,
+        match_threshold,
+    )
 
+
+def analyze_decoded_image(
+    analysis: FaceAnalysis,
+    model_name: str,
+    image: np.ndarray,
+    relative_parts: list[str],
+    people_index: list[dict[str, Any]],
+    match_threshold: float,
+) -> dict[str, Any]:
     detected_faces = analysis.get(image)
     stored_faces: list[dict[str, Any]] = []
     person_names: set[str] = set()
@@ -281,7 +388,7 @@ def analyze_image(
 
     return {
         "model": model_name,
-        "analyzedAt": dt.datetime.utcnow().replace(microsecond=0).isoformat() + "Z",
+        "analyzedAt": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         "personNames": sorted(person_names),
         "faces": stored_faces,
     }

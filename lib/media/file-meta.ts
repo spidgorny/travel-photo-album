@@ -35,6 +35,16 @@ const phashSampleSize = 32;
 
 const locationCache = new Map<string, FileLocationLabel | null>();
 let exifrModulePromise: Promise<typeof import("exifr").default> | null = null;
+let faceKvClientProvider: typeof getThumbKvClient | null = null;
+
+/** Test seam for a small in-memory Redis-compatible fake. */
+export function setFaceKvClientProvider(provider: typeof getThumbKvClient | null) {
+	faceKvClientProvider = provider;
+}
+
+async function getFaceKvClient() {
+	return faceKvClientProvider ? faceKvClientProvider() : getThumbKvClient();
+}
 
 export function getMetaFilePath(section: ConfigSection, filePath: string[]): string {
 	const metaRoot = section.thumbPath;
@@ -185,7 +195,7 @@ export async function readStoredFaceDataForFile(
 	section: ConfigSection,
 	filePath: string[],
 ): Promise<StoredFaceMetadata | null> {
-	const client = await getThumbKvClient();
+	const client = await getFaceKvClient();
 	if (!client) {
 		return null;
 	}
@@ -195,7 +205,10 @@ export async function readStoredFaceDataForFile(
 		if (typeof raw !== "string" || raw.length === 0) {
 			continue;
 		}
-		return normalizeStoredFaceMetadata(JSON.parse(raw) as unknown);
+		// Embeddings stay in Kvrocks; callers/APIs only see boxes and names.
+		return normalizeStoredFaceMetadata(JSON.parse(raw) as unknown, {
+			includeEmbeddings: false,
+		});
 	}
 
 	return null;
@@ -206,10 +219,12 @@ export async function writeStoredFaceDataForFile(
 	filePath: string[],
 	faceMeta: StoredFaceMetadata,
 ) {
-	const client = await getThumbKvClient();
+	const client = await getFaceKvClient();
 	invariant(client, "thumb KV is required to store face metadata");
 
-	const normalized = normalizeStoredFaceMetadata(faceMeta);
+	const normalized = normalizeStoredFaceMetadata(faceMeta, {
+		includeEmbeddings: true,
+	});
 	const encoded = JSON.stringify(normalized);
 	for (const faceKey of getStoredFaceKeys(section, filePath)) {
 		await client.set(faceKey, encoded);
@@ -274,7 +289,10 @@ function mergeStoredMetaWithFaceData(
 	return nextMeta;
 }
 
-function normalizeStoredFaceMetadata(value: unknown): StoredFaceMetadata {
+function normalizeStoredFaceMetadata(
+	value: unknown,
+	options: { includeEmbeddings?: boolean } = {},
+): StoredFaceMetadata {
 	if (!value || typeof value !== "object") {
 		return {};
 	}
@@ -291,7 +309,7 @@ function normalizeStoredFaceMetadata(value: unknown): StoredFaceMetadata {
 		nextValue.imageSha1 = record.imageSha1;
 	}
 
-	const faces = normalizeStoredFaceMatches(record.faces);
+	const faces = normalizeStoredFaceMatches(record.faces, options);
 	if (faces.length > 0) {
 		nextValue.faces = faces;
 	}
@@ -304,7 +322,10 @@ function normalizeStoredFaceMetadata(value: unknown): StoredFaceMetadata {
 	return nextValue;
 }
 
-function normalizeStoredFaceMatches(value: unknown): StoredFaceMatch[] {
+function normalizeStoredFaceMatches(
+	value: unknown,
+	options: { includeEmbeddings?: boolean } = {},
+): StoredFaceMatch[] {
 	if (!Array.isArray(value)) {
 		return [];
 	}
@@ -338,6 +359,14 @@ function normalizeStoredFaceMatches(value: unknown): StoredFaceMatch[] {
 		}
 		if (typeof record.personName === "string" && record.personName.trim().length > 0) {
 			nextFace.personName = record.personName.trim();
+		}
+		if (options.includeEmbeddings && Array.isArray(record.embedding)) {
+			const embedding = record.embedding.filter(
+				(part): part is number => typeof part === "number" && Number.isFinite(part),
+			);
+			if (embedding.length > 0) {
+				nextFace.embedding = embedding;
+			}
 		}
 		return [nextFace];
 	});

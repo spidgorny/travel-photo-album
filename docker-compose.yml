@@ -25,6 +25,7 @@ services:
       THUMB_QUEUE_URL: redis://redis:6379
       DESCRIPTION_QUEUE_URL: redis://redis:6379
       VISUAL_QUEUE_URL: redis://redis:6379
+      FACE_QUEUE_URL: redis://redis:6379
       THUMB_QUEUE_NAME: thumb-jobs
       THUMB_QUEUE_PREFIX: travel-photo-album
       THUMB_TARGET_WIDTH: "256"
@@ -270,6 +271,108 @@ services:
         - action: rebuild
           path: ./docker/worker/Dockerfile
 
+  face-worker:
+    profiles: ["faces"]
+    build:
+      context: .
+      dockerfile: docker/faces/Dockerfile
+    env_file:
+      - .env
+    command: ["pnpm", "run", "worker:faces"]
+    depends_on:
+      kvrocks:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      typesense:
+        condition: service_healthy
+    environment:
+      REDIS_URL: ${FACE_WORKER_REDIS_URL:-redis://kvrocks:6666}
+      THUMB_KV_URL: ${FACE_WORKER_THUMB_KV_URL:-redis://kvrocks:6666}
+      BULLMQ_REDIS_URL: ${FACE_WORKER_BULLMQ_REDIS_URL:-redis://redis:6379}
+      THUMB_QUEUE_URL: ${FACE_WORKER_THUMB_QUEUE_URL:-redis://redis:6379}
+      FACE_QUEUE_URL: ${FACE_WORKER_FACE_QUEUE_URL:-redis://redis:6379}
+      FACE_QUEUE_NAME: ${FACE_QUEUE_NAME:-face-jobs}
+      FACE_QUEUE_PREFIX: ${FACE_QUEUE_PREFIX:-travel-photo-album}
+      FACE_WORKER_CONCURRENCY: ${FACE_WORKER_CONCURRENCY:-1}
+      FACE_WORKER_LOCK_DURATION_MS: ${FACE_WORKER_LOCK_DURATION_MS:-300000}
+      FACE_MODEL: ${FACE_MODEL:-buffalo_l}
+      FACE_PROVIDERS: ${FACE_PROVIDERS:-CPUExecutionProvider}
+      FACE_MATCH_THRESHOLD: ${FACE_MATCH_THRESHOLD:-0.45}
+      FACE_PEOPLE_FILE: ${FACE_PEOPLE_FILE:-/app/people.json}
+      FACE_SOURCE_MODE: ${FACE_SOURCE_MODE:-original}
+      THUMB_KV_PREFIX: ${THUMB_KV_PREFIX:-travel-photo-album:thumb:v1}
+      THUMB_TARGET_WIDTH: ${THUMB_TARGET_WIDTH:-256}
+      TYPESENSE_PROTOCOL: ${FACE_WORKER_TYPESENSE_PROTOCOL:-${TYPESENSE_PROTOCOL:-http}}
+      TYPESENSE_HOST: ${FACE_WORKER_TYPESENSE_HOST:-typesense}
+      TYPESENSE_PORT: ${FACE_WORKER_TYPESENSE_PORT:-${TYPESENSE_PORT:-8108}}
+      TYPESENSE_API_KEY: ${FACE_WORKER_TYPESENSE_API_KEY:-${TYPESENSE_API_KEY:-change-me-typesense-key}}
+      TYPESENSE_COLLECTION: ${FACE_WORKER_TYPESENSE_COLLECTION:-${TYPESENSE_COLLECTION:-travel-photo-album-media}}
+    restart: unless-stopped
+    volumes:
+      - ./data:/app/data
+      - face_model_cache:/home/nodejs/.insightface
+      - type: bind
+        source: ${MEDIA_ROOT_HOST_PATH:-/Volumes/photo}
+        target: ${MEDIA_ROOT_CONTAINER_PATH:-/media/nas/photo}
+        read_only: true
+      - type: bind
+        source: ${FACE_PEOPLE_HOST_PATH:-./people.json}
+        target: /app/people.json
+        read_only: true
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./lib
+          target: /app/lib
+        - action: sync+restart
+          path: ./scripts
+          target: /app/scripts
+        - action: sync+restart
+          path: ./config.json
+          target: /app/config.json
+        - action: sync+restart
+          path: ./.env
+          target: /app/.env
+        - action: rebuild
+          path: ./package.json
+        - action: rebuild
+          path: ./pnpm-lock.yaml
+        - action: rebuild
+          path: ./docker/faces/Dockerfile
+        - action: rebuild
+          path: ./docker/faces/requirements.txt
+
+  face-indexer:
+    profiles: ["faces"]
+    build:
+      context: .
+      dockerfile: docker/faces/Dockerfile
+    env_file:
+      - .env
+    command: ["pnpm", "queue:faces"]
+    depends_on:
+      kvrocks:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      REDIS_URL: ${FACE_INDEXER_REDIS_URL:-redis://kvrocks:6666}
+      THUMB_KV_URL: ${FACE_INDEXER_THUMB_KV_URL:-redis://kvrocks:6666}
+      BULLMQ_REDIS_URL: ${FACE_INDEXER_BULLMQ_REDIS_URL:-redis://redis:6379}
+      THUMB_QUEUE_URL: ${FACE_INDEXER_THUMB_QUEUE_URL:-redis://redis:6379}
+      FACE_QUEUE_URL: ${FACE_INDEXER_FACE_QUEUE_URL:-redis://redis:6379}
+      FACE_QUEUE_NAME: ${FACE_QUEUE_NAME:-face-jobs}
+      FACE_QUEUE_PREFIX: ${FACE_QUEUE_PREFIX:-travel-photo-album}
+      FACE_MODEL: ${FACE_MODEL:-buffalo_l}
+      THUMB_KV_PREFIX: ${THUMB_KV_PREFIX:-travel-photo-album:thumb:v1}
+    volumes:
+      - ./data:/app/data
+      - type: bind
+        source: ${MEDIA_ROOT_HOST_PATH:-/Volumes/photo}
+        target: ${MEDIA_ROOT_CONTAINER_PATH:-/media/nas/photo}
+        read_only: true
+
   media-worker:
     build:
       context: .
@@ -291,6 +394,7 @@ services:
       THUMB_QUEUE_URL: ${MEDIA_WORKER_THUMB_QUEUE_URL:-redis://redis:6379}
       DESCRIPTION_QUEUE_URL: ${MEDIA_WORKER_DESCRIPTION_QUEUE_URL:-redis://redis:6379}
       VISUAL_QUEUE_URL: ${MEDIA_WORKER_VISUAL_QUEUE_URL:-redis://redis:6379}
+      FACE_QUEUE_URL: ${MEDIA_WORKER_FACE_QUEUE_URL:-redis://redis:6379}
       THUMB_QUEUE_NAME: ${THUMB_QUEUE_NAME:-thumb-jobs}
       THUMB_QUEUE_PREFIX: ${THUMB_QUEUE_PREFIX:-travel-photo-album}
       BULLMQ_WORKER_CONCURRENCY: ${BULLMQ_WORKER_CONCURRENCY:-2}
@@ -467,3 +571,4 @@ volumes:
   dev_ollama_data:
   ollama_data:
   typesense_data:
+  face_model_cache:

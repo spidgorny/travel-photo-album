@@ -16,6 +16,11 @@ import {
 	isVisualQueueConfigured,
 	visualJobActions,
 } from "../media/visual-jobs.ts";
+import { FaceQueue } from "../media/face-queue.ts";
+import {
+	faceJobActions,
+	isFaceQueueConfigured,
+} from "../media/face-jobs.ts";
 import {
 	buildImageMetaData,
 	buildPerceptualHashFromBuffer,
@@ -480,6 +485,11 @@ async function warmSectionThumb(payload) {
 				enqueueVisualEmbedding(sectionId, section, filePath, variant, false),
 			);
 		}
+		if (mediaKind === "image" && isFaceQueueConfigured()) {
+			await runBestEffortPipelineStep(steps, "queue face job", () =>
+				enqueueFaceAnalysis(sectionId, section, filePath, variant, false),
+			);
+		}
 		return withPipeline({
 			action: mediaJobNames.warmSectionFile,
 			filePath: filePath.join("/"),
@@ -498,6 +508,11 @@ async function warmSectionThumb(payload) {
 		if (isVisualQueueConfigured()) {
 			await runBestEffortPipelineStep(steps, "queue visual embedding job", () =>
 				enqueueVisualEmbedding(sectionId, section, filePath, variant, false),
+			);
+		}
+		if (mediaKind === "image" && isFaceQueueConfigured()) {
+			await runBestEffortPipelineStep(steps, "queue face job", () =>
+				enqueueFaceAnalysis(sectionId, section, filePath, variant, false),
 			);
 		}
 		return withPipeline({
@@ -576,6 +591,13 @@ async function warmSectionThumb(payload) {
 		} else {
 			addPipelineStep(steps, "queue visual embedding job", "skipped", "visual queue disabled");
 		}
+		if (isFaceQueueConfigured()) {
+			await runBestEffortPipelineStep(steps, "queue face job", () =>
+				enqueueFaceAnalysis(sectionId, section, filePath, variant, payload?.force ?? false),
+			);
+		} else {
+			addPipelineStep(steps, "queue face job", "skipped", "face queue disabled");
+		}
 	} else {
 		if (!cachedMeta) {
 			const data = await runPipelineStep(steps, "probe video metadata", () =>
@@ -592,6 +614,7 @@ async function warmSectionThumb(payload) {
 			addPipelineStep(steps, "probe video metadata", "skipped", "metadata already present");
 		}
 		addPipelineStep(steps, "queue description job", "skipped", "not an image");
+		addPipelineStep(steps, "queue face job", "skipped", "not an image");
 		if (isVisualQueueConfigured()) {
 			await runBestEffortPipelineStep(steps, "queue visual embedding job", () =>
 				enqueueVisualEmbedding(sectionId, section, filePath, variant, payload?.force ?? false),
@@ -619,6 +642,27 @@ async function enqueueVisualEmbedding(
 	const queue = new VisualQueue();
 	return queue.enqueue({
 		action: visualJobActions.generateVisualEmbedding,
+		sectionId,
+		section,
+		filePath,
+		variant,
+		force,
+	});
+}
+
+async function enqueueFaceAnalysis(
+	sectionId,
+	section,
+	filePath,
+	variant,
+	force = false,
+) {
+	if (!isFaceQueueConfigured()) {
+		return null;
+	}
+	const queue = new FaceQueue();
+	return queue.enqueue({
+		action: faceJobActions.analyzeFaces,
 		sectionId,
 		section,
 		filePath,

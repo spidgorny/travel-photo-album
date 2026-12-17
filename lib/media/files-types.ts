@@ -58,6 +58,8 @@ export interface StoredFaceMatch extends Record<string, unknown> {
 	matchScore?: number;
 	personId?: string;
 	personName?: string;
+	/** Sensitive biometric embedding, persisted in Kvrocks but never returned by reads. */
+	embedding?: number[];
 }
 
 export interface StoredFaceMetadata extends Record<string, unknown> {

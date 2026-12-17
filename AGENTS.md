@@ -9,7 +9,7 @@ Index every media file under the collections listed in `config.json`, enrich it,
 1. **Discover** — recursive scan per section (`scripts/warmup-thumbnails.ts`, `scripts/enqueue-collection-scan.ts`) or lazily on first API hit.
 2. **Thumbnail** — `sharp`/`ffmpeg` in `lib/media/thumb-store.ts`, written to Kvrocks (`THUMB_KV_*`, preferred) or `section.thumbPath` on disk.
 3. **Metadata** — EXIF/GPS/dimensions/dominant colour/pHash in `lib/media/file-meta.ts` + `lib/media/media-worker.ts`; reverse-geocoded city via `scripts/index-geolocation.ts`.
-4. **LLM enrichment** — Ollama vision captions mention scene, location cues and notable objects (`lib/media/image-description.ts`, own queue via `pnpm worker:description`); face identities come from the Python pipeline. There is no bounding-box object detector — "objects" means caption text.
+4. **LLM enrichment** — Ollama vision captions mention scene, location cues and notable objects (`lib/media/image-description.ts`, own queue via `pnpm worker:description`). Face detection uses the optional Python/InsightFace `faces` profile and its own `face-jobs` queue (`pnpm worker:faces`, backfill via `pnpm queue:faces`), writing face metadata to Kvrocks and syncing `person_names` into Typesense. There is no bounding-box object detector — "objects" means caption text.
 5. **Search** — descriptions + cities + person names are indexed into Typesense (`lib/search/search-index.ts`, `pnpm index:search`). Optional SigLIP vectors are canonical in Kvrocks; Typesense is a disposable visual-search projection rebuildable with `pnpm visual:rebuild`.
 6. **UI** — folder tree + day gallery + lightbox over these results (`app/_components/`).
 
@@ -47,8 +47,8 @@ Anything that speeds up browsing or enrichment for large archives is in scope; a
 - Use `joinSectionPath()` (posix join + Windows UNC remap) and `getFileDate()` (filename `YYYYMMDD` first, then mtime) from `lib/media/files.ts` instead of hand-rolling paths or dates.
 - Thumbnails and metadata are lazy and queue-backed: `/api/thumb` and `/api/meta` generate on first hit and enqueue BullMQ jobs; `pnpm worker:media` and `pnpm worker:description` drain them.
 - `scripts/*.ts` must start with `import "../lib/system/load-env.ts";` — that loads `.env` then `.env.local` (overriding). Next loads env itself, so route/components code does not need it.
-- Python face-indexing is a separate pipeline: `uv sync`, then `uv run python scripts/index-faces.py --section <n> --people-file ./people.json`. It writes to Kvrocks; the app only reads `personNames`.
-- Docker services (`docker compose up -d typesense kvrocks redis media-worker description-worker search-indexer`): Kvrocks `:6666` for thumbnails/cache, Redis `:6379` for BullMQ, Typesense `:8108` for search. Media is mounted via `MEDIA_ROOT_HOST_PATH`.
+- Python face-indexing is a separate pipeline: `uv sync`, then `uv run python scripts/index-faces.py --section <n> --people-file ./people.json` (maintenance CLI) or `pnpm queue:faces` + `pnpm worker:faces` (automated queue worker in `docker/faces/Dockerfile`, compose profile `faces`). It writes to Kvrocks; the app only reads `personNames`/face boxes (never embeddings).
+- Docker services (`docker compose up -d typesense kvrocks redis media-worker description-worker search-indexer`): Kvrocks `:6666` for thumbnails/cache, Redis `:6379` for BullMQ, Typesense `:8108` for search. Media is mounted via `MEDIA_ROOT_HOST_PATH`. Optional profiles: `--profile visual` (SigLIP 2) and `--profile faces` (InsightFace `face-worker`/`face-indexer`).
 
 ## Known state (verify before trusting)
 
