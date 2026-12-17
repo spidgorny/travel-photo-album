@@ -58,9 +58,16 @@ async function typesense(path: string, init?: RequestInit) {
 	});
 }
 
+let cachedVisualModel: { url: string; modelId: string; expiresAt: number } | null = null;
+
 export async function getVisualModelId(): Promise<string> {
-	const result = await (await request(`${serviceUrl()}/health`)).json() as { model_id?: unknown };
+	const url = serviceUrl();
+	if (cachedVisualModel && cachedVisualModel.url === url && cachedVisualModel.expiresAt > Date.now()) {
+		return cachedVisualModel.modelId;
+	}
+	const result = await (await request(`${url}/health`)).json() as { model_id?: unknown };
 	if (typeof result.model_id !== "string" || !result.model_id) throw new SearchIndexUnavailableError("Invalid SigLIP model identity");
+	cachedVisualModel = { url, modelId: result.model_id, expiresAt: Date.now() + 30_000 };
 	return result.model_id;
 }
 

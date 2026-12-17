@@ -54,6 +54,7 @@ test("scans only a safe subtree, deduplicates active scans, and tracks processes
 		process.env.KV_METADATA_VERSION = "2";
 		process.env.THUMB_QUEUE_PREFIX = `scan-test-${process.pid}`;
 		process.env.DESCRIPTION_QUEUE_PREFIX = process.env.THUMB_QUEUE_PREFIX;
+		process.env.SIGLIP_URL = "http://127.0.0.1:9";
 		await mkdir(path.join(root, "01"));
 		await mkdir(path.join(root, "02", "nested"), { recursive: true });
 		await mkdir(path.join(root, "03"));
@@ -85,8 +86,12 @@ test("scans only a safe subtree, deduplicates active scans, and tracks processes
 			await import("../lib/media/scan-queue.ts");
 		const { closeThumbKvClient, getThumbSectionRegistryKey, getThumbVariantRegistryKey, getStoredThumb, hasStoredSectionThumb, storeDimensions, storeThumb } =
 			await import("../lib/media/thumb-store.ts");
-		const { readStoredMetaDirectory, readStoredMetaForFile, writeStoredMetaForFile } =
-			await import("../lib/media/file-meta.ts");
+		const {
+			readStoredMetaDirectory,
+			readStoredMetaForFile,
+			writeStoredFaceDataForFile,
+			writeStoredMetaForFile,
+		} = await import("../lib/media/file-meta.ts");
 		const { compareAndSetMetaBlobs } = await import("../lib/media/meta-cas.ts");
 		const { getLegacyMetadataDirectoryKeys, getV2MetadataDirectoryKey, getV2MetadataFileKey, migrateLegacyMetadataDirectory } =
 			await import("../lib/media/metadata-dao.ts");
@@ -306,6 +311,10 @@ test("scans only a safe subtree, deduplicates active scans, and tracks processes
 			COMPUTED: { Width: 16, Height: 16 },
 			phash: "0123456789abcdef",
 			description: "Already described",
+		});
+		await writeStoredFaceDataForFile(section, ["02", "one.jpg"], {
+			model: "test",
+			analyzedAt: "2026-01-01T00:00:00Z",
 		});
 		assert.equal(
 			await hasStoredSectionThumb(section, ["02", "one.jpg"], variant),

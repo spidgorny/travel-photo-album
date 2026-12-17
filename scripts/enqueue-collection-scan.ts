@@ -18,6 +18,10 @@ import {
 	descriptionQueuePrefix,
 	isDescriptionQueueConfigured,
 } from "../lib/media/description-jobs.ts";
+import { inspectFileEnrichment } from "../lib/media/enrichment-status.ts";
+import { isVisualQueueConfigured } from "../lib/media/visual-jobs.ts";
+import { isFaceQueueConfigured } from "../lib/media/face-jobs.ts";
+import { getVisualModelId } from "../lib/search/visual-search.ts";
 import {
 	boundScanEntries,
 	readScanDirectory,
@@ -36,7 +40,6 @@ import { getSectionById, getSectionIndex } from "../lib/api/api-route.ts";
 import { joinSectionPath } from "../lib/media/files.ts";
 import {
 	hasExifOrientationTransform,
-	normalizeStoredDescription,
 	normalizeStoredPhash,
 	readStoredMetaForFile,
 } from "../lib/media/file-meta.ts";
@@ -50,6 +53,7 @@ import { serializeSectionForWorker } from "../lib/media/thumb-jobs.ts";
 import { validateBullMqConnection } from "../lib/media/thumb-queue.ts";
 import {
 	closeThumbKvClient,
+	getMediaKind,
 	hasStoredSectionThumb,
 	isSupportedMediaPath,
 	isVideoPath,
@@ -143,6 +147,14 @@ export async function scanCollection({
 		const batchEntries = [];
 		const descriptionBatchEntries = [];
 		const variant = getEnsureSectionThumbVariant({});
+		let visualContext = { checkVisual: false, modelId: undefined as string | undefined };
+		if (isVisualQueueConfigured()) {
+			try {
+				visualContext = { checkVisual: true, modelId: await getVisualModelId() };
+			} catch {
+				// Keep scanning even if SigLIP is offline; visual work can be backfilled later.
+			}
+		}
 		let lastProgressAt = 0;
 		const reportProgress = async (message, forceReport = false) => {
 			if (!forceReport && Date.now() - lastProgressAt < 1000) return;
@@ -168,6 +180,7 @@ export async function scanCollection({
 					variant,
 					force,
 					forceRotated,
+					visualContext,
 				);
 				if (!indexState.shouldEnqueue) {
 					skipped += 1;
@@ -350,6 +363,7 @@ async function getIndexState(
 	variant,
 	force,
 	forceRotated,
+	visualContext = { checkVisual: false, modelId: undefined },
 ) {
 	if (force) {
 		return { shouldEnqueue: true, reason: "force", force: true };
@@ -369,16 +383,32 @@ async function getIndexState(
 		hasStoredSectionThumb(section, filePath, variant),
 		readStoredMetaForFile(section, filePath),
 	]);
-	const hasDescription = Boolean(
-		normalizeStoredDescription(storedMeta?.description),
-	);
+	const isImage = getMediaKind(filePath) === "image" && !isVideoPath(filePath);
 	const hasMeta = Boolean(storedMeta?.COMPUTED?.Width && storedMeta?.COMPUTED?.Height);
+	const enrichment = await inspectFileEnrichment({
+		section,
+		filePath,
+		variant,
+		meta: storedMeta,
+		visualModelId: visualContext.modelId,
+		checkVisual: visualContext.checkVisual && hasThumb,
+		checkFace: isImage && isFaceQueueConfigured(),
+	});
 	const needsDescription =
-		!isVideoPath(filePath) && isDescriptionQueueConfigured() && !hasDescription;
-	const needsPhash =
-		!isVideoPath(filePath) && !normalizeStoredPhash(storedMeta?.phash);
+		isImage && isDescriptionQueueConfigured() && !enrichment.hasDescription;
+	const needsVisual =
+		visualContext.checkVisual && hasThumb && isVisualQueueConfigured() && !enrichment.hasVisual;
+	const needsFace = isImage && isFaceQueueConfigured() && !enrichment.hasFace;
+	const needsPhash = isImage && !normalizeStoredPhash(storedMeta?.phash);
 
-	if (hasThumb && hasMeta && !needsDescription && !needsPhash) {
+	if (
+		hasThumb &&
+		hasMeta &&
+		!needsDescription &&
+		!needsPhash &&
+		!needsVisual &&
+		!needsFace
+	) {
 		return { shouldEnqueue: false, reason: "already-indexed", force: false };
 	}
 
@@ -390,7 +420,19 @@ async function getIndexState(
 		};
 	}
 
-	return { shouldEnqueue: true, reason: "missing-description", force: false };
+	if (needsDescription && !needsVisual && !needsFace) {
+		return { shouldEnqueue: true, reason: "missing-description", force: false };
+	}
+
+	return {
+		shouldEnqueue: true,
+		reason: needsVisual
+			? "missing-visual"
+			: needsFace
+				? "missing-face"
+				: "missing-description",
+		force: false,
+	};
 }
 
 async function scanCollectionFiles(

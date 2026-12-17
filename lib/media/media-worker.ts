@@ -21,6 +21,7 @@ import {
 	faceJobActions,
 	isFaceQueueConfigured,
 } from "../media/face-jobs.ts";
+import { inspectFileEnrichment } from "../media/enrichment-status.ts";
 import {
 	buildImageMetaData,
 	buildPerceptualHashFromBuffer,
@@ -422,11 +423,28 @@ async function warmSectionThumb(payload) {
 	cachedThumbExists = hasThumb;
 	const hasMeta = Boolean(storedMeta?.COMPUTED?.Width && storedMeta?.COMPUTED?.Height);
 	cachedMeta = hasMeta ? storedMeta : null;
+	const isImage = mediaKind === "image" && !isVideoPath(filePath);
 	const hasDescription = Boolean(normalizeStoredDescription(storedMeta?.description));
 	const hasPhash = Boolean(normalizeStoredPhash(storedMeta?.phash));
-	const needsDescription =
-		mediaKind === "image" && isDescriptionQueueConfigured() && !hasDescription;
-	const needsPhash = mediaKind === "image" && !hasPhash;
+	let needsDescription =
+		isImage && isDescriptionQueueConfigured() && !hasDescription;
+	let needsVisual = false;
+	let needsFace = false;
+	const needsPhash = isImage && !hasPhash;
+	if (hasThumb && hasMeta) {
+		const enrichment = await inspectFileEnrichment({
+			section,
+			filePath,
+			variant,
+			meta: storedMeta,
+			checkVisual: isVisualQueueConfigured(),
+			checkFace: isImage && isFaceQueueConfigured(),
+		});
+		needsDescription =
+			isImage && isDescriptionQueueConfigured() && !enrichment.hasDescription;
+		needsVisual = isVisualQueueConfigured() && !enrichment.hasVisual;
+		needsFace = isImage && isFaceQueueConfigured() && !enrichment.hasFace;
+	}
 	if (hasThumb && hasMeta && needsPhash) {
 		const thumbForPhash = await runPipelineStep(steps, "read cached thumbnail", () =>
 			readStoredSectionThumb(section, filePath, variant),
@@ -480,20 +498,26 @@ async function warmSectionThumb(payload) {
 		await runPipelineStep(steps, "queue description job", () =>
 			enqueueImageDescription(sectionId, section, filePath, variant, false),
 		);
-		if (isVisualQueueConfigured()) {
+		if (needsVisual && isVisualQueueConfigured()) {
 			await runBestEffortPipelineStep(steps, "queue visual embedding job", () =>
 				enqueueVisualEmbedding(sectionId, section, filePath, variant, false),
 			);
+		} else if (isVisualQueueConfigured()) {
+			addPipelineStep(steps, "queue visual embedding job", "skipped", "visual already indexed");
 		}
-		if (mediaKind === "image" && isFaceQueueConfigured()) {
+		if (needsFace && isImage && isFaceQueueConfigured()) {
 			await runBestEffortPipelineStep(steps, "queue face job", () =>
 				enqueueFaceAnalysis(sectionId, section, filePath, variant, false),
 			);
+		} else if (isImage && isFaceQueueConfigured()) {
+			addPipelineStep(steps, "queue face job", "skipped", "faces already indexed");
 		}
 		return withPipeline({
 			action: mediaJobNames.warmSectionFile,
 			filePath: filePath.join("/"),
 			queuedDescription: true,
+			queuedVisual: needsVisual,
+			queuedFace: needsFace,
 			refreshedPhash: needsPhash,
 			reason: needsPhash ? "missing-phash-and-description" : "missing-description",
 		}, steps);
@@ -505,22 +529,44 @@ async function warmSectionThumb(payload) {
 			"skipped",
 			isDescriptionQueueConfigured() ? "description already present" : "description queue disabled",
 		);
-		if (isVisualQueueConfigured()) {
+		if (needsVisual && isVisualQueueConfigured()) {
 			await runBestEffortPipelineStep(steps, "queue visual embedding job", () =>
 				enqueueVisualEmbedding(sectionId, section, filePath, variant, false),
 			);
+		} else {
+			addPipelineStep(
+				steps,
+				"queue visual embedding job",
+				"skipped",
+				isVisualQueueConfigured() ? "visual already indexed" : "visual queue disabled",
+			);
 		}
-		if (mediaKind === "image" && isFaceQueueConfigured()) {
+		if (needsFace && isImage && isFaceQueueConfigured()) {
 			await runBestEffortPipelineStep(steps, "queue face job", () =>
 				enqueueFaceAnalysis(sectionId, section, filePath, variant, false),
+			);
+		} else if (isImage) {
+			addPipelineStep(
+				steps,
+				"queue face job",
+				"skipped",
+				isFaceQueueConfigured() ? "faces already indexed" : "face queue disabled",
 			);
 		}
 		return withPipeline({
 			action: mediaJobNames.warmSectionFile,
 			filePath: filePath.join("/"),
-			skipped: !needsPhash,
+			skipped: !needsPhash && !needsVisual && !needsFace,
+			queuedVisual: needsVisual,
+			queuedFace: needsFace,
 			refreshedPhash: needsPhash,
-			reason: needsPhash ? "missing-phash" : "already-indexed",
+			reason: needsPhash
+				? "missing-phash"
+				: needsVisual
+					? "missing-visual"
+					: needsFace
+						? "missing-face"
+						: "already-indexed",
 		}, steps);
 	}
 	}
@@ -577,26 +623,55 @@ async function warmSectionThumb(payload) {
 		await runBestEffortPipelineStep(steps, "update search index", () =>
 			upsertSearchEntryFromStoredMeta({ ...section, id: sectionId }, filePath, stored.entry),
 		);
-		if (isDescriptionQueueConfigured()) {
+		const force = payload?.force ?? false;
+		const enrichment = force
+			? { hasDescription: true, hasVisual: true, hasFace: true }
+			: await inspectFileEnrichment({
+					section,
+					filePath,
+					variant,
+					meta: stored.entry,
+					checkVisual: isVisualQueueConfigured(),
+					checkFace: isFaceQueueConfigured(),
+				});
+		const needsDescription = force || !enrichment.hasDescription;
+		const needsVisual = force || !enrichment.hasVisual;
+		const needsFace = force || !enrichment.hasFace;
+		if (isDescriptionQueueConfigured() && needsDescription) {
 			await runPipelineStep(steps, "queue description job", () =>
-				enqueueImageDescription(sectionId, section, filePath, variant, payload?.force ?? false),
+				enqueueImageDescription(sectionId, section, filePath, variant, force),
 			);
 		} else {
-			addPipelineStep(steps, "queue description job", "skipped", "description queue disabled");
+			addPipelineStep(
+				steps,
+				"queue description job",
+				"skipped",
+				isDescriptionQueueConfigured() ? "description already present" : "description queue disabled",
+			);
 		}
-		if (isVisualQueueConfigured()) {
+		if (isVisualQueueConfigured() && needsVisual) {
 			await runBestEffortPipelineStep(steps, "queue visual embedding job", () =>
-				enqueueVisualEmbedding(sectionId, section, filePath, variant, payload?.force ?? false),
+				enqueueVisualEmbedding(sectionId, section, filePath, variant, force),
 			);
 		} else {
-			addPipelineStep(steps, "queue visual embedding job", "skipped", "visual queue disabled");
+			addPipelineStep(
+				steps,
+				"queue visual embedding job",
+				"skipped",
+				isVisualQueueConfigured() ? "visual already indexed" : "visual queue disabled",
+			);
 		}
-		if (isFaceQueueConfigured()) {
+		if (isFaceQueueConfigured() && needsFace) {
 			await runBestEffortPipelineStep(steps, "queue face job", () =>
-				enqueueFaceAnalysis(sectionId, section, filePath, variant, payload?.force ?? false),
+				enqueueFaceAnalysis(sectionId, section, filePath, variant, force),
 			);
 		} else {
-			addPipelineStep(steps, "queue face job", "skipped", "face queue disabled");
+			addPipelineStep(
+				steps,
+				"queue face job",
+				"skipped",
+				isFaceQueueConfigured() ? "faces already indexed" : "face queue disabled",
+			);
 		}
 	} else {
 		if (!cachedMeta) {
@@ -616,9 +691,27 @@ async function warmSectionThumb(payload) {
 		addPipelineStep(steps, "queue description job", "skipped", "not an image");
 		addPipelineStep(steps, "queue face job", "skipped", "not an image");
 		if (isVisualQueueConfigured()) {
-			await runBestEffortPipelineStep(steps, "queue visual embedding job", () =>
-				enqueueVisualEmbedding(sectionId, section, filePath, variant, payload?.force ?? false),
-			);
+			const force = payload?.force ?? false;
+			let needsVisual = force;
+			if (!needsVisual) {
+				const storedMeta = await readStoredMetaForFile(section, filePath);
+				const enrichment = await inspectFileEnrichment({
+					section,
+					filePath,
+					variant,
+					meta: storedMeta,
+					checkVisual: true,
+					checkFace: false,
+				});
+				needsVisual = !enrichment.hasVisual;
+			}
+			if (needsVisual) {
+				await runBestEffortPipelineStep(steps, "queue visual embedding job", () =>
+					enqueueVisualEmbedding(sectionId, section, filePath, variant, force),
+				);
+			} else {
+				addPipelineStep(steps, "queue visual embedding job", "skipped", "visual already indexed");
+			}
 		}
 	}
 	return withPipeline({

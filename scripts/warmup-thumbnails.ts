@@ -17,6 +17,10 @@ import {
 	descriptionJobActions,
 	isDescriptionQueueConfigured,
 } from "../lib/media/description-jobs.ts";
+import { inspectFileEnrichment } from "../lib/media/enrichment-status.ts";
+import { isVisualQueueConfigured } from "../lib/media/visual-jobs.ts";
+import { isFaceQueueConfigured } from "../lib/media/face-jobs.ts";
+import { getVisualModelId } from "../lib/search/visual-search.ts";
 import { isHiddenPathSegment, joinSectionPath } from "../lib/media/files.ts";
 import { storeFolderListing } from "../lib/media/folder-store.ts";
 import { getSectionById, getSectionIndex } from "../lib/api/api-route.ts";
@@ -31,11 +35,11 @@ import {
 } from "../lib/media/thumb-queue.ts";
 import {
 	hasExifOrientationTransform,
-	normalizeStoredDescription,
 	readStoredMetaForFile,
 } from "../lib/media/file-meta.ts";
 import {
 	closeThumbKvClient,
+	getMediaKind,
 	hasStoredSectionThumb,
 	isSupportedMediaPath,
 	isVideoPath,
@@ -118,6 +122,14 @@ async function main() {
 	const variant = `w${thumbnailTargetWidth}-jpeg`;
 	const queue = new ThumbQueue();
 	const descriptionQueue = new DescriptionQueue();
+	let visualContext = { checkVisual: false, modelId: undefined as string | undefined };
+	if (isVisualQueueConfigured()) {
+		try {
+			visualContext = { checkVisual: true, modelId: await getVisualModelId() };
+		} catch {
+			// Keep scanning even if SigLIP is offline; visual work can be backfilled later.
+		}
+	}
 
 	// Phase 1: walk the directory tree, store folder listings in Kvrocks
 	const allFiles = await collectFiles(section, [], scanStats);
@@ -141,7 +153,15 @@ async function main() {
 				return null;
 			}
 			try {
-				const indexState = await getIndexState(sectionId, section, filePath, variant, force, forceRotated);
+				const indexState = await getIndexState(
+					sectionId,
+					section,
+					filePath,
+					variant,
+					force,
+					forceRotated,
+					visualContext,
+				);
 				if (!indexState.shouldEnqueue) {
 					skipped += 1;
 					printInline(`skip ${progressLabel} ${filePath.join("/")} (already indexed)`);
@@ -222,6 +242,7 @@ async function getIndexState(
 	variant: string,
 	force: boolean,
 	forceRotated: boolean,
+	visualContext = { checkVisual: false, modelId: undefined },
 ) {
 	if (force) {
 		return { shouldEnqueue: true, reason: "force", force: true };
@@ -238,11 +259,23 @@ async function getIndexState(
 		hasStoredSectionThumb(section, filePath, variant),
 		readStoredMetaForFile(section, filePath),
 	]);
-	const hasDescription = Boolean(normalizeStoredDescription(storedMeta?.description));
+	const isImage = getMediaKind(filePath) === "image" && !isVideoPath(filePath);
+	const enrichment = await inspectFileEnrichment({
+		section,
+		filePath,
+		variant,
+		meta: storedMeta,
+		visualModelId: visualContext.modelId,
+		checkVisual: visualContext.checkVisual && hasThumb,
+		checkFace: isImage && isFaceQueueConfigured(),
+	});
 	const needsDescription =
-		!isVideoPath(filePath) && isDescriptionQueueConfigured() && !hasDescription;
+		isImage && isDescriptionQueueConfigured() && !enrichment.hasDescription;
+	const needsVisual =
+		visualContext.checkVisual && hasThumb && isVisualQueueConfigured() && !enrichment.hasVisual;
+	const needsFace = isImage && isFaceQueueConfigured() && !enrichment.hasFace;
 
-	if (hasThumb && storedMeta && !needsDescription) {
+	if (hasThumb && storedMeta && !needsDescription && !needsVisual && !needsFace) {
 		return { shouldEnqueue: false, reason: "already-indexed", force: false };
 	}
 
@@ -250,8 +283,20 @@ async function getIndexState(
 		return { shouldEnqueue: true, reason: "missing-thumb-and-metadata", force: false };
 	}
 
-	if (needsDescription) {
+	if (needsDescription && !needsVisual && !needsFace && hasThumb && storedMeta) {
 		return { shouldEnqueue: true, reason: "missing-description", force: false };
+	}
+
+	if (hasThumb && storedMeta) {
+		return {
+			shouldEnqueue: true,
+			reason: needsVisual
+				? "missing-visual"
+				: needsFace
+					? "missing-face"
+					: "missing-description",
+			force: false,
+		};
 	}
 
 	return {

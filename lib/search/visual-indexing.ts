@@ -18,6 +18,7 @@ import {
 	readStoredVisualRecord,
 	writeStoredVisualRecord,
 } from "./visual-store.ts";
+import { readStoredSectionThumb } from "../media/thumb-store.ts";
 export interface StoredThumbLike {
 	kind: string;
 	buffer?: Buffer;
@@ -75,6 +76,59 @@ export interface IndexVisualThumbnailResult {
 	dimensions: number;
 	fingerprint: string;
 	embedding: number[] | null;
+}
+
+export interface VisualIndexStatus {
+	complete: boolean;
+	reason: "unchanged" | "missing-thumbnail" | "missing-record" | "changed";
+	model?: string;
+	fingerprint?: string;
+}
+
+/**
+ * Cheap pre-enqueue check: does the authoritative visual record match the
+ * current model, date and stored thumbnail bytes?
+ */
+export async function getVisualIndexStatus({
+	section,
+	filePath,
+	variant,
+	meta,
+	model,
+}: {
+	section: ConfigSection;
+	filePath: string[];
+	variant?: string;
+	meta: StoredDirectoryMetaEntry | null | undefined;
+	model?: string;
+}): Promise<VisualIndexStatus> {
+	const storedThumb = await readStoredSectionThumb(section, filePath, variant, undefined);
+	if (!storedThumb) {
+		return { complete: false, reason: "missing-thumbnail" };
+	}
+	let buffer: Buffer;
+	try {
+		buffer = await readThumbnailBuffer(storedThumb);
+	} catch {
+		return { complete: false, reason: "missing-thumbnail" };
+	}
+	const date = await resolveVisualDate({
+		section,
+		filePath,
+		meta,
+		allowFileStat: false,
+	});
+	const resolvedModel = model ?? (await getVisualModelId());
+	const id = visualDocumentId(section.name, filePath.join("/"));
+	const fingerprint = computeVisualFingerprint(resolvedModel, date, buffer);
+	const record = await readStoredVisualRecord(resolvedModel, id);
+	if (!record) {
+		return { complete: false, reason: "missing-record", model: resolvedModel, fingerprint };
+	}
+	if (record.fingerprint !== fingerprint) {
+		return { complete: false, reason: "changed", model: resolvedModel, fingerprint };
+	}
+	return { complete: true, reason: "unchanged", model: resolvedModel, fingerprint };
 }
 
 export async function indexVisualThumbnail({
