@@ -278,6 +278,10 @@ function addMeasuredPipelineStep(steps, label, status, durationMs, detail) {
 	});
 }
 
+function addTimingPipelineStep(steps, timing) {
+	addMeasuredPipelineStep(steps, timing.label, timing.status, timing.durationMs, timing.detail);
+}
+
 function withPipeline(result, steps) {
 return {
 	...result,
@@ -424,7 +428,9 @@ async function warmSectionThumb(payload) {
 		mediaKind === "image" && isDescriptionQueueConfigured() && !hasDescription;
 	const needsPhash = mediaKind === "image" && !hasPhash;
 	if (hasThumb && hasMeta && needsPhash) {
-		const thumbForPhash = await readStoredSectionThumb(section, filePath, variant);
+		const thumbForPhash = await runPipelineStep(steps, "read cached thumbnail", () =>
+			readStoredSectionThumb(section, filePath, variant),
+		);
 		const startedAt = Date.now();
 		const phash = thumbForPhash?.buffer?.length
 			? await buildPerceptualHashFromBuffer(thumbForPhash.buffer)
@@ -438,21 +444,18 @@ async function warmSectionThumb(payload) {
 		);
 		const metaData = phash
 			? null
-			: await runPipelineStep(steps, "refresh metadata from source", async () =>
-				buildImageMetaData(section, filePath, {
-					sourceBuffer: getImageSourceBuffer ? await getImageSourceBuffer() : undefined,
+			: await runPipelineStep(steps, "refresh metadata from source", async () => {
+				const sourceBuffer = getImageSourceBuffer
+					? await runPipelineStep(steps, "read source image", () => getImageSourceBuffer())
+					: undefined;
+				return buildImageMetaData(section, filePath, {
+					sourceBuffer,
 					phashSourceBuffer: thumbForPhash?.buffer,
 					existingMeta: storedMeta,
-					onPhashTiming: (timing) =>
-						addMeasuredPipelineStep(
-							steps,
-							timing.label,
-							timing.status,
-							timing.durationMs,
-							timing.detail,
-						),
-				}),
-			);
+					onTiming: (timing) => addTimingPipelineStep(steps, timing),
+					onPhashTiming: (timing) => addTimingPipelineStep(steps, timing),
+				});
+			});
 		const stored = await runPipelineStep(steps, "store refreshed metadata", () =>
 			phash
 				? updateStoredMetaForFile(section, filePath, (current) => ({
@@ -512,7 +515,9 @@ async function warmSectionThumb(payload) {
 	}
 	}
 	const existingThumb = cachedThumbExists
-		? await readStoredSectionThumb(section, filePath, variant)
+		? await runPipelineStep(steps, "read cached thumbnail", () =>
+			readStoredSectionThumb(section, filePath, variant),
+		)
 		: null;
 	const thumb = existingThumb ?? (
 		mediaKind === "image" && !isVideoPath(filePath)
@@ -521,7 +526,9 @@ async function warmSectionThumb(payload) {
 					getImageSourceBuffer(),
 				);
 				const generatedThumb = await runPipelineStep(steps, "build thumbnail buffer", () =>
-					buildGeneratedImageThumb(section, filePath, variant, sourceBuffer),
+					buildGeneratedImageThumb(section, filePath, variant, sourceBuffer, {
+						onTiming: (timing) => addTimingPipelineStep(steps, timing),
+					}),
 				);
 				return runPipelineStep(steps, "store generated thumbnail", () =>
 					persistGeneratedImageThumb(section, filePath, generatedThumb, variant),
@@ -534,22 +541,24 @@ async function warmSectionThumb(payload) {
 			)
 	);
 	if (mediaKind === "image" && !isVideoPath(filePath)) {
-		const baseline = await readStoredMetaForFile(section, filePath);
+		const baseline = await runPipelineStep(steps, "load stored metadata baseline", () =>
+			readStoredMetaForFile(section, filePath),
+		);
 		const thumbPhashSource =
 			thumb.kind === "buffer" ? thumb.buffer : thumb.generatedBuffer;
+		const metadataSourceBuffer =
+			existingThumb && getImageSourceBuffer
+				? await runPipelineStep(steps, "read source image", () => getImageSourceBuffer())
+				: undefined;
 		const metaData = await runPipelineStep(steps, "build image metadata", async () =>
 			buildImageMetaData(section, filePath, {
-				sourceBuffer: getImageSourceBuffer ? await getImageSourceBuffer() : undefined,
+				sourceBuffer:
+					metadataSourceBuffer ??
+					(getImageSourceBuffer ? await getImageSourceBuffer() : undefined),
 				phashSourceBuffer: thumbPhashSource,
 				existingMeta: baseline,
-				onPhashTiming: (timing) =>
-					addMeasuredPipelineStep(
-						steps,
-						timing.label,
-						timing.status,
-						timing.durationMs,
-						timing.detail,
-					),
+				onTiming: (timing) => addTimingPipelineStep(steps, timing),
+				onPhashTiming: (timing) => addTimingPipelineStep(steps, timing),
 			}),
 		);
 		const stored = await runPipelineStep(steps, "store metadata", () =>

@@ -485,6 +485,12 @@ export async function buildImageMetaData(
 		sourceBuffer?: Buffer;
 		phashSourceBuffer?: Buffer;
 		existingMeta?: StoredDirectoryMetaEntry | null;
+		onTiming?: (timing: {
+			label: string;
+			status: "done" | "failed" | "skipped";
+			durationMs: number;
+			detail?: string;
+		}) => void;
 		onPhashTiming?: (timing: {
 			label: string;
 			status: "done" | "failed" | "skipped";
@@ -496,10 +502,46 @@ export async function buildImageMetaData(
 	invariant(section.path, "section.path");
 	const fullPath = joinContainedSectionPath(section.path, filePath);
 	const sourceInput = options.sourceBuffer ?? fullPath;
+	const dimensionsStartedAt = Date.now();
 	const dimensions = await getImageDimensions(sourceInput);
+	options.onTiming?.({
+		label: "parse image dimensions",
+		status: "done",
+		durationMs: Date.now() - dimensionsStartedAt,
+	});
+	const gpsStartedAt = Date.now();
 	const gps = await extractGpsCoordinates(sourceInput);
+	options.onTiming?.({
+		label: "extract GPS / EXIF",
+		status: "done",
+		durationMs: Date.now() - gpsStartedAt,
+		detail: gps ? undefined : "no GPS found",
+	});
+	const geocodeStartedAt = Date.now();
 	const location = geocodeGpsCoordinates(gps);
-	const existingMeta = options.existingMeta ?? (await readStoredMetaForFile(section, filePath));
+	options.onTiming?.({
+		label: "reverse geocode GPS",
+		status: gps ? "done" : "skipped",
+		durationMs: Date.now() - geocodeStartedAt,
+		detail: gps ? undefined : "no GPS coordinates",
+	});
+	let existingMeta = options.existingMeta;
+	if (existingMeta == null) {
+		const storedMetaStartedAt = Date.now();
+		existingMeta = await readStoredMetaForFile(section, filePath);
+		options.onTiming?.({
+			label: "read stored metadata",
+			status: "done",
+			durationMs: Date.now() - storedMetaStartedAt,
+		});
+	} else {
+		options.onTiming?.({
+			label: "read stored metadata",
+			status: "skipped",
+			durationMs: 0,
+			detail: "metadata supplied by caller",
+		});
+	}
 	const description = normalizeStoredDescription(existingMeta?.description);
 	const phashSourceBuffer = options.phashSourceBuffer ?? options.sourceBuffer;
 	const phash = await buildImagePhash(fullPath, phashSourceBuffer, existingMeta, options.onPhashTiming);

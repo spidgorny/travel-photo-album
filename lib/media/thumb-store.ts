@@ -562,18 +562,37 @@ export async function buildGeneratedImageThumb(
 	filePath,
 	variant = `w${thumbnailTargetWidth}-jpeg`,
 	sourceBuffer = undefined,
+	options = undefined,
 ) {
 	invariant(!isVideoPath(filePath), "buildGeneratedImageThumb only supports image files");
 	invariant(section.path, "section.path");
 	const fullPath = joinContainedSectionPath(section.path, filePath);
 	const sourceInput = sourceBuffer ?? fullPath;
+	const dimensionsStartedAt = Date.now();
 	const dimensions = await getImageDimensions(section, filePath, variant, sourceBuffer);
+	options?.onTiming?.({
+		label: "parse thumbnail dimensions",
+		status: "done",
+		durationMs: Date.now() - dimensionsStartedAt,
+	});
+	const resizeStartedAt = Date.now();
 	const buffer = await sharp(sourceInput)
 		.rotate()
 		.resize({ width: thumbnailTargetWidth })
 		.jpeg()
 		.toBuffer();
+	options?.onTiming?.({
+		label: "resize + encode thumbnail",
+		status: "done",
+		durationMs: Date.now() - resizeStartedAt,
+	});
+	const dominantColorStartedAt = Date.now();
 	const dominantColor = await getDominantColorFromBuffer(buffer);
+	options?.onTiming?.({
+		label: "extract dominant colour",
+		status: "done",
+		durationMs: Date.now() - dominantColorStartedAt,
+	});
 	return {
 		buffer,
 		mimeType: "image/jpeg",

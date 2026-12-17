@@ -99,6 +99,23 @@ export interface QueueDurationHistogramBucket {
 	includesUpperTail?: boolean;
 }
 
+export interface QueuePipelineStepStat {
+	id: string;
+	label: string;
+	runs: number;
+	measuredRuns: number;
+	jobsCovered: number;
+	done: number;
+	failed: number;
+	skipped: number;
+	totalDurationMs: number;
+	averageDurationMs: number | null;
+	medianDurationMs: number | null;
+	p95DurationMs: number | null;
+	maxDurationMs: number | null;
+	sharePercent: number;
+}
+
 export interface QueueInfo {
 	configured: boolean;
 	connectionUrl: string | null;
@@ -109,6 +126,10 @@ export interface QueueInfo {
 	totalProcessed: number;
 	averageSuccessfulJobTimeMs: number | null;
 	sampledSuccessfulJobs: number;
+	durationHistogram?: QueueDurationHistogramBucket[];
+	throughputJobsPerMinute?: number | null;
+	pipelineStepStats?: QueuePipelineStepStat[];
+	pipelineSampledJobs?: number;
 	queues?: Array<{
 		label: "scan" | "media" | "description" | "visual";
 		configured: boolean;
@@ -119,6 +140,9 @@ export interface QueueInfo {
 		averageSuccessfulJobTimeMs: number | null;
 		sampledSuccessfulJobs: number;
 		durationHistogram: QueueDurationHistogramBucket[];
+		throughputJobsPerMinute?: number | null;
+		pipelineStepStats?: QueuePipelineStepStat[];
+		pipelineSampledJobs?: number;
 	}>;
 }
 

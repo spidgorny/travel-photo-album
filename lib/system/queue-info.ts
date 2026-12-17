@@ -38,7 +38,324 @@ type QueueTimingStats = {
 	averageSuccessfulJobTimeMs: number | null;
 	sampledSuccessfulJobs: number;
 	durationHistogram: QueueDurationHistogramBucket[];
+	throughputJobsPerMinute: number | null;
+	pipelineStepStats: QueuePipelineStepStat[];
+	pipelineSampledJobs: number;
 };
+
+export interface QueuePipelineStepStat {
+	id: string;
+	label: string;
+	runs: number;
+	measuredRuns: number;
+	jobsCovered: number;
+	done: number;
+	failed: number;
+	skipped: number;
+	totalDurationMs: number;
+	averageDurationMs: number | null;
+	medianDurationMs: number | null;
+	p95DurationMs: number | null;
+	maxDurationMs: number | null;
+	sharePercent: number;
+}
+
+interface RawPipelineStep {
+	label?: unknown;
+	status?: unknown;
+	durationMs?: unknown;
+}
+
+interface PipelineStepCategory {
+	id: string;
+	label: string;
+	nested?: boolean;
+	parentForNested?: boolean;
+}
+
+const PIPELINE_STEP_CATEGORIES: Record<string, PipelineStepCategory> = {
+	"inspect existing thumb + metadata": { id: "cache-lookup", label: "Check Kvrocks cache" },
+	"read cached thumbnail": { id: "cached-thumbnail-read", label: "Read cached thumbnail" },
+	"read source image": { id: "source-read", label: "Read source image (NAS)" },
+	"parse thumbnail dimensions": {
+		id: "thumbnail-dimensions",
+		label: "Parse thumbnail dimensions",
+		nested: true,
+	},
+	"resize + encode thumbnail": {
+		id: "thumbnail-resize",
+		label: "Resize + encode thumbnail (sharp)",
+		nested: true,
+	},
+	"extract dominant colour": {
+		id: "dominant-colour",
+		label: "Extract dominant colour",
+		nested: true,
+	},
+	"extract dominant color": {
+		id: "dominant-colour",
+		label: "Extract dominant colour",
+		nested: true,
+	},
+	"build thumbnail buffer": {
+		id: "thumbnail-build",
+		label: "Thumbnail build (other)",
+		parentForNested: true,
+	},
+	"generate thumbnail": { id: "thumbnail-generate", label: "Generate thumbnail" },
+	"store generated thumbnail": { id: "thumbnail-store", label: "Store thumbnail in Kvrocks" },
+	"parse image dimensions": {
+		id: "metadata-dimensions",
+		label: "Parse image dimensions",
+		nested: true,
+	},
+	"extract gps / exif": {
+		id: "gps-exif",
+		label: "Extract GPS / EXIF",
+		nested: true,
+	},
+	"reverse geocode gps": {
+		id: "geocode",
+		label: "Reverse-geocode GPS",
+		nested: true,
+	},
+	"read stored metadata": {
+		id: "stored-metadata-read",
+		label: "Read stored metadata",
+		nested: true,
+	},
+	"load stored metadata baseline": {
+		id: "stored-metadata-read",
+		label: "Read stored metadata",
+	},
+	"calculate phash from thumbnail": {
+		id: "phash",
+		label: "Calculate pHash",
+		nested: true,
+	},
+	"calculate phash from source": {
+		id: "phash",
+		label: "Calculate pHash",
+		nested: true,
+	},
+	"calculate phash": { id: "phash", label: "Calculate pHash", nested: true },
+	"build image metadata": {
+		id: "metadata-build",
+		label: "Build metadata (other)",
+		parentForNested: true,
+	},
+	"refresh metadata from source": {
+		id: "metadata-build",
+		label: "Build metadata (other)",
+		parentForNested: true,
+	},
+	"store metadata": { id: "metadata-store", label: "Store metadata" },
+	"store refreshed metadata": { id: "metadata-store", label: "Store metadata" },
+	"store image metadata": { id: "metadata-store", label: "Store metadata" },
+	"store video metadata": { id: "metadata-store", label: "Store metadata" },
+	"probe video metadata": { id: "video-probe", label: "Probe video metadata" },
+	"update search index": { id: "search-index", label: "Update Typesense text index" },
+	"queue description job": { id: "queue-description", label: "Queue Ollama caption job" },
+	"queue visual embedding job": {
+		id: "queue-visual",
+		label: "Queue SigLIP 2 embedding job",
+	},
+	"refresh metadata from existing thumb": {
+		id: "metadata-refresh",
+		label: "Refresh metadata from thumbnail",
+	},
+};
+
+function getPipelineStepCategory(label: string): PipelineStepCategory {
+	const normalized = label.trim().toLowerCase();
+	return (
+		PIPELINE_STEP_CATEGORIES[normalized] ?? {
+			id: `other:${normalized}`,
+			label: label.trim(),
+		}
+	);
+}
+
+function parsePipelineSteps(returnValue: unknown): RawPipelineStep[] {
+	let parsed: unknown = returnValue;
+	if (typeof parsed === "string") {
+		try {
+			parsed = JSON.parse(parsed) as unknown;
+		} catch {
+			return [];
+		}
+	}
+	if (!parsed || typeof parsed !== "object") {
+		return [];
+	}
+	const pipeline = (parsed as { pipeline?: unknown }).pipeline;
+	if (!pipeline || typeof pipeline !== "object") {
+		return [];
+	}
+	const steps = (pipeline as { steps?: unknown }).steps;
+	return Array.isArray(steps) ? (steps as RawPipelineStep[]) : [];
+}
+
+export function summarizeMediaPipelineSteps(
+	jobs: ReadonlyArray<{ returnvalue?: unknown; finishedOn?: number | null }>,
+	maxJobs = 250,
+): { sampledJobs: number; steps: QueuePipelineStepStat[] } {
+	const sortedJobs = [...jobs]
+		.filter((job) => parsePipelineSteps(job.returnvalue).length > 0)
+		.sort((left, right) => (right.finishedOn ?? 0) - (left.finishedOn ?? 0))
+		.slice(0, Math.max(0, maxJobs));
+
+	type Accumulator = {
+		id: string;
+		label: string;
+		runs: number;
+		done: number;
+		failed: number;
+		skipped: number;
+		totalDurationMs: number;
+		durationsMs: number[];
+		jobIds: Set<number>;
+	};
+
+	const byCategory = new Map<string, Accumulator>();
+
+	for (const [jobIndex, job] of sortedJobs.entries()) {
+		const rawSteps = parsePipelineSteps(job.returnvalue);
+		let pendingNestedDurationMs = 0;
+
+		const addContribution = (
+			category: PipelineStepCategory,
+			status: string,
+			durationMs: number,
+		) => {
+			let acc = byCategory.get(category.id);
+			if (!acc) {
+				acc = {
+					id: category.id,
+					label: category.label,
+					runs: 0,
+					done: 0,
+					failed: 0,
+					skipped: 0,
+					totalDurationMs: 0,
+					durationsMs: [],
+					jobIds: new Set<number>(),
+				};
+				byCategory.set(category.id, acc);
+			}
+			acc.runs += 1;
+			acc.jobIds.add(jobIndex);
+			if (status === "skipped") {
+				acc.skipped += 1;
+				return;
+			}
+			if (status === "failed") {
+				acc.failed += 1;
+			} else {
+				acc.done += 1;
+			}
+			const measuredDurationMs = Math.max(0, Number.isFinite(durationMs) ? durationMs : 0);
+			acc.totalDurationMs += measuredDurationMs;
+			acc.durationsMs.push(measuredDurationMs);
+		};
+
+		for (const rawStep of rawSteps) {
+			const label = typeof rawStep.label === "string" ? rawStep.label : "";
+			if (!label) {
+				continue;
+			}
+			const status = typeof rawStep.status === "string" ? rawStep.status : "done";
+			const durationMs =
+				typeof rawStep.durationMs === "number" && rawStep.durationMs > 0 ? rawStep.durationMs : 0;
+			const category = getPipelineStepCategory(label);
+
+			if (category.nested) {
+				addContribution(category, status, durationMs);
+				if (status !== "skipped") {
+					pendingNestedDurationMs += durationMs;
+				}
+				continue;
+			}
+
+			if (category.parentForNested) {
+				addContribution(category, status, Math.max(0, durationMs - pendingNestedDurationMs));
+			} else {
+				addContribution(category, status, durationMs);
+			}
+			pendingNestedDurationMs = 0;
+		}
+	}
+
+	const totalMeasuredMs = [...byCategory.values()].reduce(
+		(sum, acc) => sum + acc.totalDurationMs,
+		0,
+	);
+
+	const steps: QueuePipelineStepStat[] = [...byCategory.values()]
+		.map((acc) => {
+			const sortedDurations = [...acc.durationsMs].sort((a, b) => a - b);
+			return {
+				id: acc.id,
+				label: acc.label,
+				runs: acc.runs,
+				measuredRuns: acc.durationsMs.length,
+				jobsCovered: acc.jobIds.size,
+				done: acc.done,
+				failed: acc.failed,
+				skipped: acc.skipped,
+				totalDurationMs: acc.totalDurationMs,
+				averageDurationMs: sortedDurations.length
+					? acc.totalDurationMs / sortedDurations.length
+					: null,
+				medianDurationMs: sortedDurations.length
+					? getPercentile(sortedDurations, 0.5)
+					: null,
+				p95DurationMs: sortedDurations.length
+					? getPercentile(sortedDurations, 0.95)
+					: null,
+				maxDurationMs: sortedDurations.length
+					? sortedDurations[sortedDurations.length - 1]
+					: null,
+				sharePercent: totalMeasuredMs > 0 ? (acc.totalDurationMs / totalMeasuredMs) * 100 : 0,
+			};
+		})
+		.sort((a, b) => b.totalDurationMs - a.totalDurationMs || a.label.localeCompare(b.label));
+
+	return { sampledJobs: sortedJobs.length, steps };
+}
+
+export function computeRecentJobsPerMinute(
+	finishedOnTimestamps: readonly number[],
+	options: {
+		nowMs?: number;
+		windowMs?: number;
+		sampleTruncated?: boolean;
+	} = {},
+): number | null {
+	const windowMs = options.windowMs ?? 5 * 60_000;
+	const valid = finishedOnTimestamps
+		.filter((value) => Number.isFinite(value) && value > 0)
+		.sort((a, b) => b - a);
+	if (!valid.length) {
+		return null;
+	}
+
+	const latest = valid[0];
+	const anchor = Math.max(options.nowMs ?? Date.now(), latest);
+	const windowStart = anchor - windowMs;
+	const inWindow = valid.filter((value) => value >= windowStart);
+	if (!inWindow.length) {
+		return 0;
+	}
+
+	if (options.sampleTruncated && inWindow.length === valid.length) {
+		const spanMs = latest - valid[valid.length - 1];
+		const denominatorMs = Math.max(spanMs, 60_000);
+		return (inWindow.length / denominatorMs) * 60_000;
+	}
+
+	return (inWindow.length / windowMs) * 60_000;
+}
 
 export async function getQueueInfo() {
 	const visualQueueUrl = getVisualQueueUrl();
@@ -98,6 +415,9 @@ export async function getQueueInfo() {
 			averageSuccessfulJobTimeMs: null,
 			sampledSuccessfulJobs: 0,
 			durationHistogram: [],
+			throughputJobsPerMinute: null,
+			pipelineStepStats: [],
+			pipelineSampledJobs: 0,
 			queues: [],
 		};
 	}
@@ -154,6 +474,9 @@ async function getSingleQueueInfo({
 					averageSuccessfulJobTimeMs: null,
 					sampledSuccessfulJobs: 0,
 					durationHistogram: [],
+					throughputJobsPerMinute: null,
+					pipelineStepStats: [],
+					pipelineSampledJobs: 0,
 			  }
 			: null;
 	}
@@ -162,7 +485,7 @@ async function getSingleQueueInfo({
 		// "paused" is no longer part of bullmq's JobType union, but the state key
 		// still exists and getCounts resolves it at runtime.
 		queue.getJobCounts(...(queueCountTypes as unknown as JobType[])),
-		getQueueTimingStats(queue),
+		getQueueTimingStats(queue, label),
 	]);
 	return {
 		label,
@@ -182,15 +505,22 @@ async function getSingleQueueInfo({
 	};
 }
 
-async function getQueueTimingStats(queue: Queue): Promise<QueueTimingStats> {
+async function getQueueTimingStats(
+	queue: Queue,
+	label: "scan" | "media" | "description" | "visual",
+): Promise<QueueTimingStats> {
 	const completedJobs = await queue.getJobs(["completed"], 0, 999, false);
 	let totalDurationMs = 0;
 	let sampledSuccessfulJobs = 0;
 	const successfulDurations: number[] = [];
+	const finishedOnTimestamps: number[] = [];
 
 	for (const job of completedJobs) {
 		if (!job) {
 			continue;
+		}
+		if (typeof job.finishedOn === "number" && job.finishedOn > 0) {
+			finishedOnTimestamps.push(job.finishedOn);
 		}
 		if (
 			typeof job.processedOn !== "number" ||
@@ -206,11 +536,32 @@ async function getQueueTimingStats(queue: Queue): Promise<QueueTimingStats> {
 		successfulDurations.push(durationMs);
 	}
 
+	const throughputJobsPerMinute = computeRecentJobsPerMinute(finishedOnTimestamps, {
+		sampleTruncated: completedJobs.length >= 1000,
+	});
+	const pipeline =
+		label === "media"
+			? summarizeMediaPipelineSteps(
+					completedJobs.map((job) =>
+						job
+							? {
+									returnvalue: (job as { returnvalue?: unknown }).returnvalue,
+									finishedOn: job.finishedOn ?? null,
+								}
+							: { returnvalue: undefined, finishedOn: null },
+					),
+					250,
+				)
+			: { sampledJobs: 0, steps: [] as QueuePipelineStepStat[] };
+
 	return {
 		averageSuccessfulJobTimeMs:
 			sampledSuccessfulJobs > 0 ? totalDurationMs / sampledSuccessfulJobs : null,
 		sampledSuccessfulJobs,
 		durationHistogram: buildDurationHistogram(successfulDurations),
+		throughputJobsPerMinute,
+		pipelineStepStats: pipeline.steps,
+		pipelineSampledJobs: pipeline.sampledJobs,
 	};
 }
 
@@ -218,12 +569,20 @@ function mergeQueueTimingStats(
 	queueInfos: Array<{
 		averageSuccessfulJobTimeMs: number | null;
 		sampledSuccessfulJobs: number;
+		throughputJobsPerMinute?: number | null;
+		pipelineSampledJobs?: number;
 	}>,
 ): QueueTimingStats {
 	let totalDurationMs = 0;
 	let sampledSuccessfulJobs = 0;
+	let throughputJobsPerMinute: number | null = null;
+	let pipelineSampledJobs = 0;
 
 	for (const queueInfo of queueInfos) {
+		if (typeof queueInfo.throughputJobsPerMinute === "number") {
+			throughputJobsPerMinute = (throughputJobsPerMinute ?? 0) + queueInfo.throughputJobsPerMinute;
+		}
+		pipelineSampledJobs += queueInfo.pipelineSampledJobs ?? 0;
 		if (
 			queueInfo.averageSuccessfulJobTimeMs === null ||
 			queueInfo.sampledSuccessfulJobs <= 0
@@ -241,6 +600,9 @@ function mergeQueueTimingStats(
 			sampledSuccessfulJobs > 0 ? totalDurationMs / sampledSuccessfulJobs : null,
 		sampledSuccessfulJobs,
 		durationHistogram: [],
+		throughputJobsPerMinute,
+		pipelineStepStats: [],
+		pipelineSampledJobs,
 	};
 }
 

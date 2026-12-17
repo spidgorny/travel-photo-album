@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { fetcher } from "../../lib/api/http";
 import { AppHeader } from "../_components/app-header";
@@ -9,6 +8,7 @@ import type {
 	QueueCounts,
 	QueueDurationHistogramBucket,
 	QueueInfo,
+	QueuePipelineStepStat,
 	QueueProgressResponse,
 	UISection,
 } from "../_components/ui-types";
@@ -31,11 +31,6 @@ type QueueThroughputMetrics = {
 	jobsPerMinute: number | null;
 };
 
-type QueueBaseline = {
-	observedAtMs: number;
-	processed: number;
-};
-
 export function QueueDashboard({
 	sections,
 	initialData,
@@ -56,47 +51,29 @@ export function QueueDashboard({
 		...singleQueue,
 		stats: summarizeQueue(singleQueue),
 	}));
-	const baselineRef = useRef<Record<string, QueueBaseline>>({});
-	const [throughputByQueue, setThroughputByQueue] = useState<Record<string, QueueThroughputMetrics>>({});
-
-	useEffect(() => {
-		const observedAtMs = Date.parse(snapshot.updatedAt);
-		if (!Number.isFinite(observedAtMs)) {
-			return;
-		}
-
-		const next: Record<string, QueueThroughputMetrics> = {};
-		const entries: Array<{ key: string; processed: number }> = [
-			{ key: "__all__", processed: queue.totalProcessed },
-			...(queue.queues ?? []).map((singleQueue) => ({
-				key: singleQueue.label,
-				processed: getProcessedCount(singleQueue.counts),
-			})),
-		];
-
-		for (const entry of entries) {
-			const baseline = baselineRef.current[entry.key];
-			if (!baseline || entry.processed < baseline.processed || observedAtMs <= baseline.observedAtMs) {
-				baselineRef.current[entry.key] = {
-					observedAtMs,
-					processed: entry.processed,
-				};
-				next[entry.key] = emptyThroughputMetrics();
-				continue;
-			}
-
-			const processedDelta = entry.processed - baseline.processed;
-			const windowMs = observedAtMs - baseline.observedAtMs;
-			next[entry.key] = {
-				windowMs,
-				processedDelta,
-				jobsPerMinute:
-					windowMs > 0 ? (processedDelta / windowMs) * 60_000 : null,
-			};
-		}
-
-		setThroughputByQueue(next);
-	}, [queue, snapshot.updatedAt]);
+	const mediaQueueStats = perQueueStats.find((singleQueue) => singleQueue.label === "media");
+	// Throughput is measured server-side from completed-job finish timestamps over a
+	// trailing five-minute window. BullMQ's retained completed count is capped
+	// (removeOnComplete), so differencing that count would incorrectly show 0/min
+	// for a saturated queue.
+	const throughputByQueue: Record<string, QueueThroughputMetrics> = Object.fromEntries([
+		[
+			"__all__",
+			{
+				windowMs: 300_000,
+				processedDelta: 0,
+				jobsPerMinute: queue.throughputJobsPerMinute ?? null,
+			} satisfies QueueThroughputMetrics,
+		],
+		...(queue.queues ?? []).map((singleQueue) => [
+			singleQueue.label,
+			{
+				windowMs: 300_000,
+				processedDelta: 0,
+				jobsPerMinute: singleQueue.throughputJobsPerMinute ?? null,
+			} satisfies QueueThroughputMetrics,
+		]),
+	]);
 
 	const contextValue = queue.configured
 		? `${overallStats.totalQueued} queued across ${Math.max(queue.queues?.length ?? 0, 1)} queue${(queue.queues?.length ?? 0) === 1 ? "" : "s"}`
@@ -122,7 +99,8 @@ export function QueueDashboard({
 								Live queue snapshots for media thumbnail jobs and image description jobs.
 							</p>
 							<p className="mt-2 text-xs uppercase tracking-[0.18em] text-slate-500">
-								Jobs/minute is measured from page snapshots. Time/job is averaged from preserved successful jobs in BullMQ.
+								Jobs/minute is measured from completed-job finish timestamps over the trailing
+								five minutes. Time/job is averaged from preserved successful jobs in BullMQ.
 							</p>
 						</div>
 						<div className="text-sm text-slate-400">
@@ -277,6 +255,13 @@ export function QueueDashboard({
 									)}
 								</div>
 							</div>
+
+							{mediaQueueStats ? (
+								<MediaPipelineStepStatsCard
+									sampledJobs={mediaQueueStats.pipelineSampledJobs ?? 0}
+									steps={mediaQueueStats.pipelineStepStats ?? []}
+								/>
+							) : null}
 
 							{error ? (
 								<ErrorState
@@ -467,6 +452,111 @@ function QueueRuntimeHistogramCard({
 	);
 }
 
+function MediaPipelineStepStatsCard({
+	sampledJobs,
+	steps,
+}: {
+	sampledJobs: number;
+	steps: QueuePipelineStepStat[];
+}) {
+	const totalDurationMs = steps.reduce((sum, step) => sum + step.totalDurationMs, 0);
+
+	return (
+		<div className="rounded-[1.5rem] border border-sky-400/20 bg-slate-950/50 p-4 shadow-xl shadow-black/20 sm:p-5">
+			<div className="flex flex-wrap items-end justify-between gap-3 border-b border-white/10 pb-4">
+				<div>
+					<div className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-300/80">
+						thumb-jobs internals
+					</div>
+					<h3 className="mt-1 text-xl font-semibold text-white">
+						Media worker step breakdown
+					</h3>
+					<p className="mt-1 text-sm text-slate-400">
+						Where media processing time goes, aggregated from the most recent{" "}
+						{formatNumber(sampledJobs)} completed jobs with pipeline timings. Parent step
+						durations have nested sub-steps subtracted, so shares do not double-count.
+					</p>
+				</div>
+				<div className="text-right">
+					<p className="text-xs uppercase tracking-[0.18em] text-slate-500">
+						Measured step time
+					</p>
+					<p className="mt-1 text-xl font-semibold text-white">
+						{formatDuration(totalDurationMs)}
+					</p>
+				</div>
+			</div>
+
+			{steps.length ? (
+				<div className="mt-4 overflow-x-auto rounded-[1.25rem] border border-white/10 bg-slate-900/40">
+					<table className="min-w-[52rem] divide-y divide-white/10 text-sm">
+						<thead className="bg-white/[0.04] text-xs uppercase tracking-[0.16em] text-slate-400">
+							<tr>
+								<th className="px-4 py-3 text-left">Step</th>
+								<th className="px-4 py-3 text-right">Runs</th>
+								<th className="px-4 py-3 text-right">Avg</th>
+								<th className="px-4 py-3 text-right">Median</th>
+								<th className="px-4 py-3 text-right">p95</th>
+								<th className="px-4 py-3 text-right">Max</th>
+								<th className="px-4 py-3 text-right">Total</th>
+								<th className="px-4 py-3 text-left">Share</th>
+							</tr>
+						</thead>
+						<tbody className="divide-y divide-white/5 text-slate-200">
+							{steps.map((step) => (
+								<tr key={step.id}>
+									<td className="px-4 py-3">
+										<div className="font-medium text-white">{step.label}</div>
+										{step.failed > 0 || step.skipped > 0 ? (
+											<div className="mt-0.5 text-xs text-amber-300">
+												{step.failed ? `${formatNumber(step.failed)} failed · ` : ""}
+												{step.skipped ? `${formatNumber(step.skipped)} skipped` : ""}
+											</div>
+										) : null}
+									</td>
+									<td className="px-4 py-3 text-right">
+										{formatNumber(step.runs)}
+										<div className="text-xs text-slate-500">
+											{formatNumber(step.jobsCovered)} jobs
+										</div>
+									</td>
+									<td className="px-4 py-3 text-right">{formatDuration(step.averageDurationMs)}</td>
+									<td className="px-4 py-3 text-right">{formatDuration(step.medianDurationMs)}</td>
+									<td className="px-4 py-3 text-right">{formatDuration(step.p95DurationMs)}</td>
+									<td className="px-4 py-3 text-right">{formatDuration(step.maxDurationMs)}</td>
+									<td className="px-4 py-3 font-medium text-white text-right">
+										{formatDuration(step.totalDurationMs)}
+									</td>
+									<td className="px-4 py-3">
+										<div className="flex min-w-36 items-center gap-2">
+											<div className="h-2 flex-1 overflow-hidden rounded-full bg-white/10">
+												<div
+													className="h-full rounded-full bg-gradient-to-r from-sky-500 to-cyan-300"
+													style={{ width: `${Math.max(0, Math.min(100, step.sharePercent))}%` }}
+												/>
+											</div>
+											<span className="w-12 text-right font-mono text-xs text-slate-300">
+												{step.sharePercent.toFixed(1)}%
+											</span>
+										</div>
+									</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</div>
+			) : (
+				<div className="mt-4 rounded-[1.25rem] border border-dashed border-white/10 bg-slate-900/40 px-5 py-6 text-sm text-slate-400">
+					No pipeline timings in the sampled completed media jobs yet. New jobs record
+					per-step durations (source read, thumbnail resize/encode, metadata parsing,
+					pHash, Kvrocks/Typesense writes, downstream queueing) into their BullMQ return
+					value, so this table populates as jobs complete.
+				</div>
+			)}
+		</div>
+	);
+}
+
 function formatQueueDisplayLabel(label: string) {
 	const labels: Record<string, string> = {
 		scan: "Folder scans",
@@ -544,10 +634,6 @@ function formatHistogramRange(bucket: QueueDurationHistogramBucket) {
 		return `>=${formatDurationTick(bucket.startMs)}`;
 	}
 	return `${formatDurationTick(bucket.startMs)}–${formatDurationTick(bucket.endMs)}`;
-}
-
-function getProcessedCount(counts: QueueCounts) {
-	return counts.completed + counts.failed;
 }
 
 function emptyThroughputMetrics(): QueueThroughputMetrics {
