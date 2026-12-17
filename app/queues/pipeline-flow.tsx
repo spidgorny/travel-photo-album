@@ -143,7 +143,7 @@ export function PipelineFlow({ queue, throughputByQueue }: PipelineFlowProps) {
 		queueName,
 		accent,
 	}: {
-		label: "media" | "description" | "visual";
+		label: "media" | "description" | "visual" | "faces";
 		step: string;
 		title: string;
 		subtitle: string;
@@ -213,9 +213,17 @@ export function PipelineFlow({ queue, throughputByQueue }: PipelineFlowProps) {
 		label: "visual",
 		step: "Stage 3B",
 		title: "SigLIP 2 Visual Vectors",
-		subtitle: "CPU embeddings → Typesense kNN index",
+		subtitle: "CPU embeddings → Kvrocks & Typesense kNN",
 		queueName: "visual-jobs",
 		accent: "violet",
+	});
+	const faceStage = buildQueueStage({
+		label: "faces",
+		step: "Stage 3C",
+		title: "InsightFace Detection",
+		subtitle: "Optional faces profile → Kvrocks & person search",
+		queueName: "face-jobs",
+		accent: "emerald",
 	});
 
 	const searchRun = scans.data?.processes.find(
@@ -237,7 +245,10 @@ export function PipelineFlow({ queue, throughputByQueue }: PipelineFlowProps) {
 				: "offline";
 
 	const fanOutActive =
-		mediaStage.active > 0 || descriptionStage.active > 0 || visualStage.active > 0;
+		mediaStage.active > 0 ||
+		descriptionStage.active > 0 ||
+		visualStage.active > 0 ||
+		faceStage.active > 0;
 
 	return (
 		<section className="rounded-[1.75rem] border border-white/10 bg-slate-950/50 p-4 shadow-xl shadow-black/20 backdrop-blur sm:p-5">
@@ -251,7 +262,8 @@ export function PipelineFlow({ queue, throughputByQueue }: PipelineFlowProps) {
 					</h2>
 					<p className="mt-1 text-sm text-slate-400">
 						Each stage runs on its own Redis queue with independent workers. Stage 2 fans
-						out every processed image to Ollama (GPU) and SigLIP 2 (CPU) in parallel.
+						out every processed image to Ollama (GPU), SigLIP 2 (CPU), and optional
+						InsightFace face analysis in parallel.
 					</p>
 				</div>
 				<div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
@@ -273,11 +285,15 @@ export function PipelineFlow({ queue, throughputByQueue }: PipelineFlowProps) {
 				<div className="space-y-3">
 					<PipelineStageCard stage={descriptionStage} />
 					<PipelineStageCard stage={visualStage} />
+					<PipelineStageCard stage={faceStage} />
 				</div>
 
 				<FlowConnector
 					active={
-						descriptionStage.active > 0 || visualStage.active > 0 || Boolean(searchRun)
+						descriptionStage.active > 0 ||
+						visualStage.active > 0 ||
+						faceStage.active > 0 ||
+						Boolean(searchRun)
 					}
 					label="upsert"
 					converged

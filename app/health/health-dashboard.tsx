@@ -108,8 +108,8 @@ export function HealthDashboard({ sections, initialData }: HealthDashboardProps)
 							</div>
 							<h2 className="text-2xl font-semibold text-white">{overallHeadline}</h2>
 							<p className="text-sm text-slate-400">
-								Live probes for Kvrocks, Redis, BullMQ workers, Typesense, Ollama, SigLIP 2, and
-								configured media roots.
+								Live probes for Kvrocks, Redis, BullMQ workers, Typesense, Ollama, SigLIP 2,
+								InsightFace, and configured media roots.
 							</p>
 						</div>
 

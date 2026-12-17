@@ -7,6 +7,7 @@ import {
 import { getThumbQueueUrl } from "../lib/media/thumb-jobs.ts";
 import { getDescriptionQueueUrl } from "../lib/media/description-jobs.ts";
 import { getVisualQueueUrl } from "../lib/media/visual-jobs.ts";
+import { getFaceQueueUrl } from "../lib/media/face-jobs.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -65,6 +66,7 @@ test("queue URL getters resolve dynamically instead of using stale import-time v
 		"BULLMQ_REDIS_URL",
 		"DESCRIPTION_QUEUE_URL",
 		"VISUAL_QUEUE_URL",
+		"FACE_QUEUE_URL",
 	] as const;
 	const previous = new Map(keys.map((key) => [key, process.env[key]]));
 
@@ -72,17 +74,21 @@ test("queue URL getters resolve dynamically instead of using stale import-time v
 		process.env.THUMB_QUEUE_URL = "redis://127.0.0.1:6399";
 		process.env.DESCRIPTION_QUEUE_URL = "redis://127.0.0.1:6399";
 		process.env.VISUAL_QUEUE_URL = "redis://127.0.0.1:6399";
+		process.env.FACE_QUEUE_URL = "redis://127.0.0.1:6399";
 		assert.equal(getThumbQueueUrl(), "redis://127.0.0.1:6399");
 		assert.equal(getDescriptionQueueUrl(), "redis://127.0.0.1:6399");
 		assert.equal(getVisualQueueUrl(), "redis://127.0.0.1:6399");
+		assert.equal(getFaceQueueUrl(), "redis://127.0.0.1:6399");
 
 		// Simulate Compose injecting container-network URLs after module import.
 		process.env.THUMB_QUEUE_URL = "redis://redis:6379";
 		process.env.DESCRIPTION_QUEUE_URL = "redis://redis:6379";
 		process.env.VISUAL_QUEUE_URL = "redis://redis:6379";
+		process.env.FACE_QUEUE_URL = "redis://redis:6379";
 		assert.equal(getThumbQueueUrl(), "redis://redis:6379");
 		assert.equal(getDescriptionQueueUrl(), "redis://redis:6379");
 		assert.equal(getVisualQueueUrl(), "redis://redis:6379");
+		assert.equal(getFaceQueueUrl(), "redis://redis:6379");
 	} finally {
 		for (const key of keys) {
 			const value = previous.get(key);

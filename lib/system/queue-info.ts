@@ -6,6 +6,13 @@ import {
 	getDescriptionQueueUrl,
 	getDescriptionWorkerConcurrency,
 } from "../media/description-jobs";
+import { getFaceQueue } from "../media/face-queue";
+import {
+	faceQueueName,
+	faceQueuePrefix,
+	getFaceQueueUrl,
+	getFaceWorkerConcurrency,
+} from "../media/face-jobs";
 import { getScanQueue, scanQueueName, scanQueuePrefix } from "../media/scan-queue";
 import { getThumbQueue } from "../media/thumb-queue";
 import {
@@ -167,6 +174,10 @@ const PIPELINE_STEP_CATEGORIES: Record<string, PipelineStepCategory> = {
 	"queue visual embedding job": {
 		id: "queue-visual",
 		label: "Queue SigLIP 2 embedding job",
+	},
+	"queue face job": {
+		id: "queue-face",
+		label: "Queue InsightFace job",
 	},
 	"refresh metadata from existing thumb": {
 		id: "metadata-refresh",
@@ -445,11 +456,13 @@ async function computeQueueInfo() {
 	const thumbQueueUrl = getThumbQueueUrl();
 	const descriptionQueueUrl = getDescriptionQueueUrl();
 	const visualQueueUrl = getVisualQueueUrl();
+	const faceQueueUrl = getFaceQueueUrl();
 	const scanQueue = getScanQueue();
-	const [thumbQueue, descriptionQueue, visualQueue] = await Promise.all([
+	const [thumbQueue, descriptionQueue, visualQueue, faceQueue] = await Promise.all([
 		getThumbQueue(),
 		getDescriptionQueue(),
 		getVisualQueue(),
+		getFaceQueue(),
 	]);
 
 	const queueInfos = (
@@ -486,17 +499,31 @@ async function computeQueueInfo() {
 				prefix: visualQueuePrefix,
 				concurrency: getVisualWorkerConcurrency(),
 			}),
+			getSingleQueueInfo({
+				label: "faces",
+				queue: faceQueue,
+				connectionUrl: faceQueueUrl || null,
+				name: faceQueueName,
+				prefix: faceQueuePrefix,
+				concurrency: getFaceWorkerConcurrency(),
+			}),
 		])
 	).filter((queueInfo): queueInfo is NonNullable<typeof queueInfo> => Boolean(queueInfo));
 
 	if (queueInfos.length === 0) {
 		return {
 			configured: false,
-			connectionUrl: thumbQueueUrl || descriptionQueueUrl || visualQueueUrl || null,
-			name: [scanQueueName, thumbQueueName, descriptionQueueName, visualQueueName]
+			connectionUrl: thumbQueueUrl || descriptionQueueUrl || visualQueueUrl || faceQueueUrl || null,
+			name: [scanQueueName, thumbQueueName, descriptionQueueName, visualQueueName, faceQueueName]
 				.filter(Boolean)
 				.join(", "),
-			prefix: [scanQueuePrefix, thumbQueuePrefix, descriptionQueuePrefix, visualQueuePrefix]
+			prefix: [
+				scanQueuePrefix,
+				thumbQueuePrefix,
+				descriptionQueuePrefix,
+				visualQueuePrefix,
+				faceQueuePrefix,
+			]
 				.filter(Boolean)
 				.join(", "),
 			counts: emptyQueueCounts(),
@@ -524,7 +551,9 @@ async function computeQueueInfo() {
 		connectionUrl:
 			queueInfos.length === 1
 				? queueInfos[0]?.connectionUrl ?? null
-				: [thumbQueueUrl, descriptionQueueUrl, visualQueueUrl].filter(Boolean).join(", "),
+				: [thumbQueueUrl, descriptionQueueUrl, visualQueueUrl, faceQueueUrl]
+						.filter(Boolean)
+						.join(", "),
 		name: queueInfos.map((queueInfo) => queueInfo.name).join(", "),
 		prefix: queueInfos.map((queueInfo) => queueInfo.prefix).join(", "),
 		counts,
@@ -547,7 +576,7 @@ async function getSingleQueueInfo({
 	prefix,
 	concurrency,
 }: {
-	label: "scan" | "media" | "description" | "visual";
+	label: "scan" | "media" | "description" | "visual" | "faces";
 	queue: Queue | null;
 	connectionUrl: string | null;
 	name: string;
@@ -625,7 +654,7 @@ async function getSingleQueueInfo({
 
 async function getQueueTimingStats(
 	queue: Queue,
-	label: "scan" | "media" | "description" | "visual",
+	label: "scan" | "media" | "description" | "visual" | "faces",
 ): Promise<QueueTimingStats> {
 	// Hydrating up to 2,000 jobs per queue is the expensive part of queue-info.
 	// Bound it so one slow/unreachable queue degrades to empty timing stats
@@ -639,7 +668,7 @@ async function getQueueTimingStats(
 
 async function computeQueueTimingStats(
 	queue: Queue,
-	label: "scan" | "media" | "description" | "visual",
+	label: "scan" | "media" | "description" | "visual" | "faces",
 ): Promise<QueueTimingStats> {
 	const [completedJobs, failedJobs] = await Promise.all([
 		queue.getJobs(["completed"], 0, 999, false),

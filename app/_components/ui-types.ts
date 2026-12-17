@@ -132,7 +132,7 @@ export interface QueueInfo {
 	pipelineStepStats?: QueuePipelineStepStat[];
 	pipelineSampledJobs?: number;
 	queues?: Array<{
-		label: "scan" | "media" | "description" | "visual";
+		label: "scan" | "media" | "description" | "visual" | "faces";
 		configured: boolean;
 		connectionUrl: string | null;
 		name: string;

@@ -4,6 +4,7 @@ import { createClient } from "redis";
 import { getConfig } from "../config/config";
 import { getOllamaConfig } from "../media/image-description";
 import { getMetadataVersion } from "../media/metadata-dao";
+import { readFaceWorkerHeartbeat } from "../media/face-worker-status";
 import { getProcessInfo } from "./process-info";
 import { getQueueInfo } from "./queue-info";
 
@@ -207,8 +208,12 @@ async function probeQueues(): Promise<ServiceCheckResult> {
 		const mediaProc = processes.find((p) => p.label === "media");
 		const descProc = processes.find((p) => p.label === "description");
 		const visualProc = processes.find((p) => p.label === "visual");
+		const faceProc = processes.find((p) => p.label === "faces");
 		const totalWorkers =
-			(mediaProc?.workers ?? 0) + (descProc?.workers ?? 0) + (visualProc?.workers ?? 0);
+			(mediaProc?.workers ?? 0) +
+			(descProc?.workers ?? 0) +
+			(visualProc?.workers ?? 0) +
+			(faceProc?.workers ?? 0);
 		const activeJobs = queueInfo.counts.active;
 		const queuedJobs = queueInfo.counts.waiting + queueInfo.counts.delayed;
 		const failedJobs = queueInfo.counts.failed;
@@ -219,7 +224,10 @@ async function probeQueues(): Promise<ServiceCheckResult> {
 		const concurrencyByLabel = new Map(
 			(queueInfo.queues ?? []).map((item) => [item.label, item.concurrency]),
 		);
-		const formatWorkers = (label: "media" | "description" | "visual", workers: number) => {
+		const formatWorkers = (
+			label: "media" | "description" | "visual" | "faces",
+			workers: number,
+		) => {
 			const concurrency = concurrencyByLabel.get(label);
 			return concurrency ? `${workers}×${concurrency}` : String(workers);
 		};
@@ -248,6 +256,7 @@ async function probeQueues(): Promise<ServiceCheckResult> {
 				{ label: "Media workers", value: formatWorkers("media", mediaProc?.workers ?? 0) },
 				{ label: "Desc workers", value: formatWorkers("description", descProc?.workers ?? 0) },
 				{ label: "Visual workers", value: formatWorkers("visual", visualProc?.workers ?? 0) },
+				{ label: "Face workers", value: formatWorkers("faces", faceProc?.workers ?? 0) },
 				{ label: "Queued", value: queuedJobs.toLocaleString() },
 				{ label: "Active", value: activeJobs.toLocaleString() },
 				{ label: "Completed", value: queueInfo.counts.completed.toLocaleString() },
@@ -399,6 +408,105 @@ async function probeTypesense(): Promise<ServiceCheckResult> {
 			error: error instanceof Error ? error.message : String(error),
 			href: "/search",
 			hrefLabel: "Open search",
+		};
+	}
+}
+
+async function probeFaces(): Promise<ServiceCheckResult> {
+	const startedAt = Date.now();
+	try {
+		const [heartbeat, queueInfo, processes] = await Promise.all([
+			readFaceWorkerHeartbeat(),
+			getQueueInfo().catch(() => null),
+			getProcessInfo().catch(() => []),
+		]);
+		const latencyMs = Date.now() - startedAt;
+		const faceQueue = queueInfo?.queues?.find((item) => item.label === "faces");
+		const faceProc = processes.find((process) => process.label === "faces");
+		const metrics: ServiceMetric[] = [];
+
+		if (!heartbeat) {
+			return {
+				id: "faces",
+				name: "InsightFace Face Analysis",
+				category: "ai",
+				status: "down",
+				summary: "Offline (optional faces profile)",
+				endpoint: faceQueue?.connectionUrl ?? null,
+				latencyMs,
+				metrics: [],
+				error: "No face worker heartbeat found in Kvrocks",
+				href: "/queues",
+				hrefLabel: "Queue details",
+			};
+		}
+
+		const updatedAtMs = Date.parse(heartbeat.updatedAt);
+		const ageMs = Number.isFinite(updatedAtMs) ? Date.now() - updatedAtMs : Infinity;
+		const stale = !Number.isFinite(ageMs) || ageMs > 90_000;
+		const workers = faceProc?.workers ?? 0;
+		metrics.push({ label: "Model", value: heartbeat.model || "unknown" });
+		metrics.push({ label: "Known people", value: String(heartbeat.peopleCount) });
+		metrics.push({
+			label: "Workers",
+			value: heartbeat.concurrency ? `${workers}×${heartbeat.concurrency}` : String(workers),
+		});
+		if (faceQueue) {
+			metrics.push({
+				label: "Waiting / active / failed",
+				value: `${faceQueue.counts.waiting} / ${faceQueue.counts.active} / ${faceQueue.counts.failed}`,
+			});
+			metrics.push({
+				label: "Finished/min",
+				value:
+					typeof faceQueue.throughputJobsPerMinute === "number"
+						? faceQueue.throughputJobsPerMinute.toFixed(2)
+						: "--",
+			});
+			metrics.push({
+				label: "Avg success time",
+				value:
+					faceQueue.averageSuccessfulJobTimeMs !== null
+						? `${Math.round(faceQueue.averageSuccessfulJobTimeMs)} ms`
+						: "--",
+			});
+		}
+		if (heartbeat.lastError) {
+			metrics.push({ label: "Recent error", value: heartbeat.lastError.slice(0, 120) });
+		}
+
+		return {
+			id: "faces",
+			name: "InsightFace Face Analysis",
+			category: "ai",
+			status: heartbeat.ready && !stale ? "healthy" : "degraded",
+			summary: !heartbeat.ready
+				? "Worker online, model not ready"
+				: stale
+					? "Worker heartbeat stale"
+					: `${heartbeat.model || "InsightFace"} ready (${latencyMs} ms)`,
+			endpoint: faceQueue?.connectionUrl ?? null,
+			latencyMs,
+			metrics,
+			error: stale
+				? `Last heartbeat ${Math.round(ageMs / 1000)}s ago`
+				: heartbeat.lastError,
+			href: "/queues",
+			hrefLabel: "Queue details",
+		};
+	} catch (error) {
+		return {
+			id: "faces",
+			name: "InsightFace Face Analysis",
+			category: "ai",
+			status: "down",
+			summary: "Offline (optional faces profile)",
+			endpoint: null,
+			latencyMs: Date.now() - startedAt,
+			metrics: [],
+			error: error instanceof Error ? error.message : String(error),
+			href: "/queues",
+			hrefLabel: "Queue details",
 		};
 	}
 }
@@ -624,7 +732,7 @@ export async function getSystemHealth(): Promise<SystemHealthSnapshot> {
 		process.env.BULLMQ_REDIS_URL?.trim() || process.env.THUMB_QUEUE_URL?.trim() || "";
 	const metadataVersion = `v${getMetadataVersion()}`;
 
-	const [kvrocks, redis, queues, typesense, ollama, siglip, collections, dataDir] =
+	const [kvrocks, redis, queues, typesense, ollama, siglip, faces, collections, dataDir] =
 		await Promise.all([
 			probeRedisService({
 				id: "kvrocks",
@@ -643,11 +751,12 @@ export async function getSystemHealth(): Promise<SystemHealthSnapshot> {
 			probeTypesense(),
 			probeOllama(),
 			probeSiglip(),
+			probeFaces(),
 			probeCollections(),
 			probeDataDir(),
 		]);
 
-	const services = [kvrocks, redis, queues, typesense, ollama, siglip];
+	const services = [kvrocks, redis, queues, typesense, ollama, siglip, faces];
 	const requiredDown = [kvrocks, redis, typesense].some((service) => service.status === "down");
 	const anyIssue = services.some(
 		(service) => service.status === "down" || service.status === "degraded",

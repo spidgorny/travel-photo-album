@@ -110,7 +110,7 @@ export function QueueDashboard({
 						<div>
 							<h2 className="text-2xl font-semibold text-white">Queue details</h2>
 							<p className="mt-2 text-sm text-slate-400">
-								Live queue snapshots for media thumbnail jobs and image description jobs.
+								Live queue snapshots for media, description, visual embedding, and face analysis jobs.
 							</p>
 							<p className="mt-2 text-xs uppercase tracking-[0.18em] text-slate-500">
 								Finished/min counts completed and failed job finish timestamps over the trailing
@@ -594,6 +594,7 @@ function formatQueueDisplayLabel(label: string) {
 		media: "Media (thumb-jobs)",
 		description: "Description (Ollama)",
 		visual: "Visual (SigLIP 2)",
+		faces: "Faces (InsightFace)",
 	};
 	return labels[label] ?? label;
 }

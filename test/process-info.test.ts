@@ -41,6 +41,7 @@ test("reports worker state and bounded active-job logs", async () => {
 	const { closeThumbQueue } = await import("../lib/media/thumb-queue.ts");
 	const { closeDescriptionQueue } =
 		await import("../lib/media/description-queue.ts");
+	const { closeFaceQueue } = await import("../lib/media/face-queue.ts");
 	const { writeJobLog } = await import("../lib/system/job-log.ts");
 	let queue: Queue | undefined;
 	let releaseJob: () => void = () => {};
@@ -94,6 +95,7 @@ test("reports worker state and bounded active-job logs", async () => {
 			queue?.close(),
 			closeThumbQueue(),
 			closeDescriptionQueue(),
+			closeFaceQueue(),
 		]);
 		redis.kill("SIGTERM");
 		if (redis.exitCode === null) await once(redis, "exit");

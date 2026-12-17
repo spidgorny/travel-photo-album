@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
 	title: "System health",
 	description:
-		"Live health dashboard for Kvrocks, Redis, BullMQ queues, Typesense, Ollama, SigLIP 2, and media collections.",
+		"Live health dashboard for Kvrocks, Redis, BullMQ queues, Typesense, Ollama, SigLIP 2, InsightFace, and media collections.",
 };
 
 export default async function HealthPage() {

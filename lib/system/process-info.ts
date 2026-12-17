@@ -1,5 +1,6 @@
 import type { Queue } from "bullmq";
 import { getDescriptionQueue } from "../media/description-queue";
+import { getFaceQueue } from "../media/face-queue";
 import { getThumbQueue } from "../media/thumb-queue";
 import { getVisualQueue } from "../media/visual-queue";
 
@@ -13,7 +14,7 @@ export interface ProcessJob {
 }
 
 export interface ProcessQueue {
-	label: "media" | "description" | "visual";
+	label: "media" | "description" | "visual" | "faces";
 	status: "running" | "idle" | "unavailable";
 	workers: number;
 	active: number;
@@ -29,15 +30,23 @@ const pendingReads = new Map<ProcessQueue["label"], Promise<ProcessQueue>>();
 // 10 min). Workers renew locks automatically, so an active job older than its
 // lock duration without finishing is almost certainly stalled/orphaned.
 function getLockDurationMs(label: ProcessQueue["label"]) {
-	const defaults = { media: 120_000, description: 600_000, visual: 120_000 } as const;
+	const defaults = {
+		media: 120_000,
+		description: 600_000,
+		visual: 120_000,
+		faces: 300_000,
+	} as const;
 	const raw =
 		label === "media"
 			? process.env.BULLMQ_WORKER_LOCK_DURATION_MS
 			: label === "description"
 				? (process.env.DESCRIPTION_WORKER_LOCK_DURATION_MS ??
 					process.env.BULLMQ_WORKER_LOCK_DURATION_MS)
-				: (process.env.VISUAL_WORKER_LOCK_DURATION_MS ??
-					process.env.BULLMQ_WORKER_LOCK_DURATION_MS);
+				: label === "visual"
+					? (process.env.VISUAL_WORKER_LOCK_DURATION_MS ??
+						process.env.BULLMQ_WORKER_LOCK_DURATION_MS)
+					: (process.env.FACE_WORKER_LOCK_DURATION_MS ??
+						process.env.BULLMQ_WORKER_LOCK_DURATION_MS);
 	const parsed = Number(raw);
 	return Number.isInteger(parsed) && parsed >= 30_000 ? parsed : defaults[label];
 }
@@ -134,16 +143,18 @@ async function getProcessQueue(
 }
 
 export async function getProcessInfo() {
-	const [media, description, visual] = await Promise.all([
+	const [media, description, visual, faces] = await Promise.all([
 		getThumbQueue(),
 		getDescriptionQueue(),
 		getVisualQueue(),
+		getFaceQueue(),
 	]);
-	const labels: Array<ProcessQueue["label"]> = ["media", "description", "visual"];
+	const labels: Array<ProcessQueue["label"]> = ["media", "description", "visual", "faces"];
 	const queues = await Promise.allSettled([
 		readWithTimeout("media", media),
 		readWithTimeout("description", description),
 		readWithTimeout("visual", visual),
+		readWithTimeout("faces", faces),
 	]);
 	return queues.map((result, index): ProcessQueue =>
 		result.status === "fulfilled"
