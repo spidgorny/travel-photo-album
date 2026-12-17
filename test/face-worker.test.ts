@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import {
 	processFaceJob,
@@ -258,7 +261,11 @@ test("face analysis stores Kvrocks metadata first, hides embeddings on read, and
 	process.env.TYPESENSE_SEARCH_ENTRIES_COLLECTION = "test_entries";
 	process.env.TYPESENSE_SEARCH_GROUPS_COLLECTION = "test_groups";
 
-	const section = { id: 0, name: "trip", path: "/photos/trip" };
+	const root = await mkdtemp(path.join(os.tmpdir(), "face-worker-"));
+	await mkdir(path.join(root, "2024"), { recursive: true });
+	await writeFile(path.join(root, "2024", "20240202-beach.jpg"), "image");
+	await writeFile(path.join(root, "2024", "20240203-unknown.jpg"), "image");
+	const section = { id: 0, name: "trip", path: root };
 	const filePath = ["2024", "20240202-beach.jpg"];
 	const analyzer = createAnalyzer([createFaceAnalysis(["Alice", "Bob"])]);
 
@@ -350,7 +357,10 @@ test("a Typesense failure keeps Kvrocks face metadata and retries reuse it witho
 	setFaceKvClientProvider(async () => kv.client as never);
 	t.after(() => setFaceKvClientProvider(null));
 
-	const section = { id: 0, name: "trip", path: "/photos/trip" };
+	const root = await mkdtemp(path.join(os.tmpdir(), "face-worker-retry-"));
+	await writeFile(path.join(root, "holiday.jpg"), "image");
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const section = { id: 0, name: "trip", path: root };
 	const filePath = ["holiday.jpg"];
 	const analyzer = createAnalyzer([createFaceAnalysis(["Alice"])]);
 	const payload = {

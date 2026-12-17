@@ -1,3 +1,4 @@
+import fs from "node:fs/promises";
 import invariant from "tiny-invariant";
 import { getConfig, type ConfigSection } from "../config/config.ts";
 import {
@@ -178,7 +179,17 @@ async function analyzeFaceJob(payload: FaceJobData, deps: ProcessFaceJobDeps) {
 		imageBase64 = Buffer.from(thumb.buffer).toString("base64");
 	} else {
 		invariant(section.path, "section.path");
-		imagePath = joinContainedSectionPath(section.path, filePath);
+		const resolvedPath = joinContainedSectionPath(section.path, filePath);
+		const stat = await fs.stat(resolvedPath).catch(() => null);
+		if (!stat?.isFile()) {
+			return {
+				action: faceWorkerJobNames.analyzeFaces,
+				filePath: relative,
+				skipped: true,
+				reason: "missing-source",
+			};
+		}
+		imagePath = resolvedPath;
 	}
 
 	const analyzed = await analyzer.analyze({
