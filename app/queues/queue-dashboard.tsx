@@ -13,6 +13,7 @@ import type {
 	UISection,
 } from "../_components/ui-types";
 import { ErrorState, Loading, getErrorMessage } from "../_components/widget/loading";
+import { PipelineFlow } from "./pipeline-flow";
 import { SearchRebuildControl } from "./search-rebuild-control";
 
 const queueStateLabels: Array<keyof QueueCounts> = [
@@ -110,6 +111,7 @@ export function QueueDashboard({
 					contextLabel="Queue dashboard"
 					contextValue={contextValue}
 				/>
+				<PipelineFlow queue={queue} throughputByQueue={throughputByQueue} />
 				<SearchRebuildControl />
 				<ScanList />
 				<section className="min-w-0 rounded-[1.75rem] border border-white/10 bg-slate-950/45 p-4 shadow-xl shadow-black/20 backdrop-blur sm:p-5">
