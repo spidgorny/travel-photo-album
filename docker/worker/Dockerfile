@@ -25,7 +25,7 @@ RUN groupadd --gid 1001 nodejs && useradd --uid 1001 --gid 1001 --shell /usr/sbi
 USER nodejs
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-	CMD node -e "require('redis').createClient({url: process.env.REDIS_URL || 'redis://localhost:6379'}).ping().catch(() => process.exit(1))" || exit 1
+	CMD node -e "const c = require('redis').createClient({url: process.env.REDIS_URL || 'redis://localhost:6379'}); c.connect().then(() => c.ping()).then(() => c.disconnect()).catch(() => process.exit(1))" || exit 1
 
 ENTRYPOINT ["dumb-init", "--"]
 CMD ["pnpm", "run", "worker:media"]
