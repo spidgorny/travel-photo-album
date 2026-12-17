@@ -392,7 +392,56 @@ export function computeRecentJobsPerMinute(
 	return (inWindow.length / windowMs) * 60_000;
 }
 
+const QUEUE_INFO_CACHE_TTL_MS = 4_000;
+const QUEUE_TIMING_TIMEOUT_MS = 4_000;
+const QUEUE_SINGLE_TIMEOUT_MS = 8_000;
+
+let cachedQueueInfo: {
+	expiresAt: number;
+	promise: Promise<Awaited<ReturnType<typeof computeQueueInfo>>>;
+} | null = null;
+
 export async function getQueueInfo() {
+	const now = Date.now();
+	if (cachedQueueInfo && cachedQueueInfo.expiresAt > now) {
+		return cachedQueueInfo.promise;
+	}
+	const promise = computeQueueInfo();
+	cachedQueueInfo = { expiresAt: now + QUEUE_INFO_CACHE_TTL_MS, promise };
+	try {
+		return await promise;
+	} catch (error) {
+		cachedQueueInfo = null;
+		throw error;
+	}
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, fallback: T): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<T>((resolve) => {
+		timer = setTimeout(() => resolve(fallback), timeoutMs);
+	});
+	try {
+		return await Promise.race([promise, timeout]);
+	} finally {
+		if (timer) {
+			clearTimeout(timer);
+		}
+	}
+}
+
+function emptyTimingStats(): QueueTimingStats {
+	return {
+		averageSuccessfulJobTimeMs: null,
+		sampledSuccessfulJobs: 0,
+		durationHistogram: [],
+		throughputJobsPerMinute: null,
+		pipelineStepStats: [],
+		pipelineSampledJobs: 0,
+	};
+}
+
+async function computeQueueInfo() {
 	const thumbQueueUrl = getThumbQueueUrl();
 	const descriptionQueueUrl = getDescriptionQueueUrl();
 	const visualQueueUrl = getVisualQueueUrl();
@@ -525,12 +574,36 @@ async function getSingleQueueInfo({
 			: null;
 	}
 
-	const [counts, timingStats] = await Promise.all([
-		// "paused" is no longer part of bullmq's JobType union, but the state key
-		// still exists and getCounts resolves it at runtime.
-		queue.getJobCounts(...(queueCountTypes as unknown as JobType[])),
-		getQueueTimingStats(queue, label),
-	]);
+	const countsAndTiming = await withTimeout(
+		Promise.all([
+			// "paused" is no longer part of bullmq's JobType union, but the state key
+			// still exists and getCounts resolves it at runtime.
+			queue.getJobCounts(...(queueCountTypes as unknown as JobType[])),
+			getQueueTimingStats(queue, label),
+		]) as Promise<
+			[
+				Awaited<ReturnType<typeof queue.getJobCounts>>,
+				Awaited<ReturnType<typeof getQueueTimingStats>>,
+			]
+		>,
+		QUEUE_SINGLE_TIMEOUT_MS,
+		null,
+	).catch(() => null);
+
+	if (!countsAndTiming) {
+		return {
+			label,
+			configured: false,
+			connectionUrl,
+			name,
+			prefix,
+			concurrency,
+			error: `Timed out or failed after ${QUEUE_SINGLE_TIMEOUT_MS}ms`,
+			counts: emptyQueueCounts(),
+			...emptyTimingStats(),
+		};
+	}
+	const [counts, timingStats] = countsAndTiming;
 	return {
 		label,
 		configured: true,
@@ -551,6 +624,20 @@ async function getSingleQueueInfo({
 }
 
 async function getQueueTimingStats(
+	queue: Queue,
+	label: "scan" | "media" | "description" | "visual",
+): Promise<QueueTimingStats> {
+	// Hydrating up to 2,000 jobs per queue is the expensive part of queue-info.
+	// Bound it so one slow/unreachable queue degrades to empty timing stats
+	// instead of hanging the whole dashboard.
+	return withTimeout(
+		computeQueueTimingStats(queue, label),
+		QUEUE_TIMING_TIMEOUT_MS,
+		emptyTimingStats(),
+	);
+}
+
+async function computeQueueTimingStats(
 	queue: Queue,
 	label: "scan" | "media" | "description" | "visual",
 ): Promise<QueueTimingStats> {

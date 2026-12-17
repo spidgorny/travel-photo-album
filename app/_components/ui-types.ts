@@ -138,6 +138,7 @@ export interface QueueInfo {
 		name: string;
 		prefix: string;
 		concurrency?: number;
+		error?: string;
 		counts: QueueCounts;
 		averageSuccessfulJobTimeMs: number | null;
 		sampledSuccessfulJobs: number;
