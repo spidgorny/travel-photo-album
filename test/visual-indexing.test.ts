@@ -24,7 +24,7 @@ test("readThumbnailBuffer returns buffer payloads and rejects missing payloads",
 	);
 	await assert.rejects(
 		readThumbnailBuffer({ kind: "buffer", mimeType: "image/jpeg" }),
-		/thumbnail payload missing/,
+		/Thumbnail payload missing/,
 	);
 });
 
