@@ -1,10 +1,10 @@
 import "../lib/system/load-env.ts";
 import { spawn } from "node:child_process";
 
-async function composeUp(...services: string[]) {
+async function composeUp(args: string[]) {
 	const child = spawn(
 		"docker",
-		["compose", "up", "-d", "--wait", ...services],
+		["compose", ...args],
 		{
 			stdio: "inherit",
 		},
@@ -29,7 +29,7 @@ if (!baseUrl || !model) {
 	);
 }
 const url = new URL(baseUrl);
-await composeUp("typesense", "kvrocks", "redis");
+await composeUp(["up", "-d", "--wait", "typesense", "kvrocks", "redis"]);
 
 try {
 	await fetch(new URL("api/tags", `${baseUrl.replace(/\/+$/, "")}/`), {
@@ -45,5 +45,5 @@ try {
 			cause: error,
 		});
 	}
-	await composeUp("ollama");
+	await composeUp(["--profile", "ollama", "up", "-d", "--wait", "ollama"]);
 }
