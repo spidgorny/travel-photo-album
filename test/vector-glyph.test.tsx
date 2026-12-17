@@ -8,6 +8,7 @@ import {
 } from "../app/_components/vector-glyph";
 import { GET as getVisual, POST as postVisual } from "../app/api/visual/[...path]/route";
 import { POST as postDescribe } from "../app/api/describe/[...path]/route";
+import { resolveVisualSection } from "../lib/media/visual-worker";
 
 test("summarizeVectorToRadialBuckets normalizes arbitrary embedding dimensions", () => {
 	const vector = Array.from({ length: 768 }, (_, idx) => Math.sin(idx * 0.1));
@@ -48,4 +49,12 @@ test("visual and describe API routes reject traversal and empty paths", async ()
 		});
 		assert.equal(emptyPath.status, 400);
 	}
+});
+
+test("resolveVisualSection prefers section name over numeric index", () => {
+	const resolved = resolveVisualSection(0, {
+		name: "volumes-photo-new",
+		path: "/custom/path",
+	});
+	assert.equal(resolved?.name, "volumes-photo-new");
 });

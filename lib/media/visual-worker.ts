@@ -3,14 +3,13 @@ import fs from "node:fs/promises";
 import invariant from "tiny-invariant";
 import { getConfig, type ConfigSection } from "../config/config.ts";
 import { getStoredMetaDate, readStoredMetaForFile } from "./file-meta.ts";
-import { hasHiddenPathSegment, joinContainedSectionPath } from "./files.ts";
+import { hasHiddenPathSegment } from "./files.ts";
 import {
 	getEnsureSectionThumbVariant,
 	normalizeFilePath,
 	resolveSection,
 } from "./media-worker.ts";
 import {
-	ensureSectionThumb,
 	isSupportedMediaPath,
 	readStoredSectionThumb,
 } from "./thumb-store.ts";
@@ -48,6 +47,22 @@ export function resolveVisualJobName(jobName: string, payload?: Partial<VisualJo
 	return payload?.action || jobName;
 }
 
+export function resolveVisualSection(
+	sectionId: number,
+	payloadSection?: ConfigSection,
+): ConfigSection | undefined {
+	const configuredSections = getConfig().sections ?? [];
+	if (payloadSection?.name) {
+		const byName = configuredSections.find((item) => item.name === payloadSection.name);
+		if (byName) {
+			return byName;
+		}
+		return payloadSection;
+	}
+	const resolved = resolveSection(sectionId, payloadSection) as ConfigSection | undefined;
+	return resolved ?? configuredSections[sectionId];
+}
+
 export async function processVisualJob(jobName: string, payload: VisualJobData) {
 	const resolvedJobName = resolveVisualJobName(jobName, payload);
 	switch (resolvedJobName) {
@@ -74,9 +89,7 @@ async function readThumbBuffer(thumb: {
 
 async function warmVisualEmbedding(payload: VisualJobData) {
 	const sectionId = Number(payload?.sectionId);
-	const resolved = resolveSection(sectionId, payload?.section) as ConfigSection | undefined;
-	const configured = getConfig().sections?.[sectionId];
-	const section = configured ?? resolved;
+	const section = resolveVisualSection(sectionId, payload?.section);
 	const filePath = normalizeFilePath(payload?.filePath);
 	invariant(Number.isInteger(sectionId), "sectionId is required for generate-visual-embedding");
 	invariant(section, "section not found");
@@ -98,29 +111,22 @@ async function warmVisualEmbedding(payload: VisualJobData) {
 		};
 	}
 
+	const relative = filePath.join("/");
 	const variant = getEnsureSectionThumbVariant(payload);
 	const storedThumb = await readStoredSectionThumb(section, filePath, variant, undefined);
-	const thumb = storedThumb ?? (await ensureSectionThumb(section, filePath, variant, undefined));
-	const buffer = await readThumbBuffer(thumb);
+	if (!storedThumb) {
+		return {
+			action: visualWorkerJobNames.generateVisualEmbedding,
+			filePath: relative,
+			skipped: true,
+			reason: "missing-thumbnail",
+		};
+	}
+	const buffer = await readThumbBuffer(storedThumb);
 
 	const model = await getVisualModelId();
-	const relative = filePath.join("/");
 	const meta = await readStoredMetaForFile(section, filePath);
-	let date = "undated";
-	if (section.path) {
-		const fullPath = joinContainedSectionPath(section.path, filePath);
-		const storedDate = getStoredMetaDate(fullPath, meta);
-		if (storedDate) {
-			date = storedDate;
-		} else {
-			const stat = await fs.stat(fullPath).catch(() => null);
-			if (stat) {
-				date = stat.mtime.toISOString().slice(0, 10);
-			}
-		}
-	} else if (typeof meta?.date === "string" && meta.date) {
-		date = meta.date;
-	}
+	const date = getStoredMetaDate(relative, meta) ?? "undated";
 
 	const fingerprint = createHash("sha256")
 		.update(model)

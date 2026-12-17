@@ -114,20 +114,17 @@ export async function POST(_request: Request, { params }: RouteContext) {
 
 		const relative = filePath.join("/");
 		const meta = await readStoredMetaForFile(section, filePath);
-		let date = "undated";
-		if (section.path) {
-			const fullPath = joinContainedSectionPath(section.path, filePath);
-			const storedDate = getStoredMetaDate(fullPath, meta);
-			if (storedDate) {
-				date = storedDate;
-			} else {
+		let date = getStoredMetaDate(relative, meta) ?? "undated";
+		if (date === "undated" && section.path) {
+			try {
+				const fullPath = joinContainedSectionPath(section.path, filePath);
 				const stat = await fs.stat(fullPath).catch(() => null);
 				if (stat) {
 					date = stat.mtime.toISOString().slice(0, 10);
 				}
+			} catch {
+				// Original media mount may be offline; keep "undated".
 			}
-		} else if (typeof meta?.date === "string" && meta.date) {
-			date = meta.date;
 		}
 
 		const fingerprint = createHash("sha256")
