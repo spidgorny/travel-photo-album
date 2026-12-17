@@ -388,8 +388,11 @@ function PipelineStageCard({ stage }: { stage: StageCardData }) {
 					<dd className="mt-0.5 text-xs font-semibold text-white">{stage.workers}</dd>
 				</div>
 				<div className="rounded-xl border border-white/8 bg-slate-950/50 px-2 py-1.5">
-					<dt className="text-[10px] uppercase tracking-[0.14em] text-slate-400">
-						Rate
+					<dt
+						className="truncate text-[10px] uppercase tracking-[0.14em] text-slate-400"
+						title="Finished jobs (completed + failed) per minute over the trailing five minutes"
+					>
+						Finished/min
 					</dt>
 					<dd className="mt-0.5 text-xs font-semibold text-white">
 						{stage.jobsPerMinute !== null ? `${stage.jobsPerMinute.toFixed(1)}/m` : "—"}

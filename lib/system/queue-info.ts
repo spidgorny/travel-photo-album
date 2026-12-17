@@ -511,7 +511,10 @@ async function getQueueTimingStats(
 	queue: Queue,
 	label: "scan" | "media" | "description" | "visual",
 ): Promise<QueueTimingStats> {
-	const completedJobs = await queue.getJobs(["completed"], 0, 999, false);
+	const [completedJobs, failedJobs] = await Promise.all([
+		queue.getJobs(["completed"], 0, 999, false),
+		queue.getJobs(["failed"], 0, 999, false).catch(() => []),
+	]);
 	let totalDurationMs = 0;
 	let sampledSuccessfulJobs = 0;
 	const successfulDurations: number[] = [];
@@ -538,8 +541,17 @@ async function getQueueTimingStats(
 		successfulDurations.push(durationMs);
 	}
 
+	// Throughput counts every finished attempt outcome (completed + failed), so a
+	// stage that is actively processing but currently failing does not read as 0/min.
+	// Averages/histograms below still use successful jobs only.
+	for (const job of failedJobs) {
+		if (job && typeof job.finishedOn === "number" && job.finishedOn > 0) {
+			finishedOnTimestamps.push(job.finishedOn);
+		}
+	}
+
 	const throughputJobsPerMinute = computeRecentJobsPerMinute(finishedOnTimestamps, {
-		sampleTruncated: completedJobs.length >= 1000,
+		sampleTruncated: completedJobs.length >= 1000 || failedJobs.length >= 1000,
 	});
 	const pipeline =
 		label === "media"

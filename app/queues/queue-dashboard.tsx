@@ -99,8 +99,9 @@ export function QueueDashboard({
 								Live queue snapshots for media thumbnail jobs and image description jobs.
 							</p>
 							<p className="mt-2 text-xs uppercase tracking-[0.18em] text-slate-500">
-								Jobs/minute is measured from completed-job finish timestamps over the trailing
-								five minutes. Time/job is averaged from preserved successful jobs in BullMQ.
+								Finished/min counts completed and failed job finish timestamps over the trailing
+								five minutes, so actively failing stages do not read as zero. Average time uses
+								successful jobs only.
 							</p>
 						</div>
 						<div className="text-sm text-slate-400">
@@ -137,7 +138,7 @@ export function QueueDashboard({
 											<th className="px-4 py-3 text-right">Failed</th>
 											<th className="px-4 py-3 text-right">Processed</th>
 											<th className="px-4 py-3 text-right">Success</th>
-											<th className="px-4 py-3 text-right">Jobs/min</th>
+											<th className="px-4 py-3 text-right">Finished/min</th>
 											<th className="px-4 py-3 text-right">Avg success time</th>
 										</tr>
 									</thead>
