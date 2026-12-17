@@ -7,6 +7,14 @@ export const thumbQueueUrl =
 	process.env.BULLMQ_REDIS_URL?.trim() ||
 	"";
 
+export function getThumbQueueUrl() {
+	return (
+		process.env.THUMB_QUEUE_URL?.trim() ||
+		process.env.BULLMQ_REDIS_URL?.trim() ||
+		thumbQueueUrl
+	);
+}
+
 export const thumbQueueName = process.env.THUMB_QUEUE_NAME?.trim() || "thumb-jobs";
 export const thumbQueuePrefix =
 	process.env.THUMB_QUEUE_PREFIX?.trim() || "travel-photo-album";
@@ -56,7 +64,7 @@ export interface WarmSectionFileJob {
 export type ThumbJobData = GetMetaForFileJob | StoreMetaForVideoJob | WarmSectionFileJob;
 
 export function isThumbQueueConfigured() {
-	return thumbQueueUrl.length > 0;
+	return getThumbQueueUrl().length > 0;
 }
 
 export function serializeSectionForWorker(section: ConfigSection): ConfigSection {

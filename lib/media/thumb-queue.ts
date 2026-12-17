@@ -3,7 +3,7 @@ import { Queue, type ConnectionOptions, type JobsOptions } from "bullmq";
 import {
 	thumbQueueName,
 	thumbQueuePrefix,
-	thumbQueueUrl,
+	getThumbQueueUrl,
 	type ThumbJobData,
 } from "../media/thumb-jobs.ts";
 
@@ -24,10 +24,11 @@ function warnThumbQueue(message: string, error: Error | null = null) {
 }
 
 export function createThumbQueueConnection() {
-	if (!thumbQueueUrl) {
+	const urlString = getThumbQueueUrl();
+	if (!urlString) {
 		return null;
 	}
-	const url = new URL(thumbQueueUrl);
+	const url = new URL(urlString);
 	const db = url.pathname.length > 1 ? Number(url.pathname.slice(1)) : undefined;
 	const connection: ConnectionOptions = {
 		host: url.hostname,
@@ -45,7 +46,7 @@ export function createThumbQueueConnection() {
 }
 
 export async function getThumbQueue() {
-	if (!thumbQueueUrl) {
+	if (!getThumbQueueUrl()) {
 		warnThumbQueue("queue disabled; set THUMB_QUEUE_URL or BULLMQ_REDIS_URL");
 		return null;
 	}

@@ -3,7 +3,7 @@ import { Queue, type ConnectionOptions, type JobsOptions } from "bullmq";
 import {
 	descriptionQueueName,
 	descriptionQueuePrefix,
-	descriptionQueueUrl,
+	getDescriptionQueueUrl,
 	type DescriptionJobData,
 } from "../media/description-jobs.ts";
 
@@ -24,10 +24,11 @@ function warnDescriptionQueue(message: string, error: Error | null = null) {
 }
 
 export function createDescriptionQueueConnection() {
-	if (!descriptionQueueUrl) {
+	const urlString = getDescriptionQueueUrl();
+	if (!urlString) {
 		return null;
 	}
-	const url = new URL(descriptionQueueUrl);
+	const url = new URL(urlString);
 	const db = url.pathname.length > 1 ? Number(url.pathname.slice(1)) : undefined;
 	const connection: ConnectionOptions = {
 		host: url.hostname,
@@ -45,7 +46,7 @@ export function createDescriptionQueueConnection() {
 }
 
 export async function getDescriptionQueue() {
-	if (!descriptionQueueUrl) {
+	if (!getDescriptionQueueUrl()) {
 		warnDescriptionQueue(
 			"queue disabled; set DESCRIPTION_QUEUE_URL, THUMB_QUEUE_URL, or BULLMQ_REDIS_URL",
 		);

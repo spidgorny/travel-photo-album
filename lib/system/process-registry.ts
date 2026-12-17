@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Redis } from "ioredis";
 import { scanQueuePrefix } from "../media/scan-queue.ts";
-import { thumbQueueUrl } from "../media/thumb-jobs.ts";
+import { getThumbQueueUrl } from "../media/thumb-jobs.ts";
 
 export type TrackedProcessKind =
 	"queue-scan" | "warmup" | "search-run" | "search-service";
@@ -24,10 +24,11 @@ const heartbeatSeconds = 30;
 let registryClient: Redis | null = null;
 
 export async function getProcessRegistryClient() {
-	if (!thumbQueueUrl)
+	const queueUrl = getThumbQueueUrl();
+	if (!queueUrl)
 		throw new Error("Process tracking requires a configured BullMQ Redis");
 	if (!registryClient || registryClient.status === "end") {
-		registryClient = new Redis(thumbQueueUrl, {
+		registryClient = new Redis(queueUrl, {
 			connectTimeout: 2000,
 			maxRetriesPerRequest: 1,
 			retryStrategy: () => null,

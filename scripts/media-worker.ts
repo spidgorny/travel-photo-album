@@ -16,9 +16,35 @@ import {
 	resolveMediaJobName,
 } from "../lib/media/media-worker.ts";
 import { closeThumbKvClient } from "../lib/media/thumb-store.ts";
+import { getThumbQueueUrl } from "../lib/media/thumb-jobs.ts";
+import { getDescriptionQueueUrl } from "../lib/media/description-jobs.ts";
+import { getVisualQueueUrl } from "../lib/media/visual-jobs.ts";
 import { Logger } from "../lib/system/logger.ts";
 
 const logger = new Logger("media-worker");
+
+function formatEndpoint(rawUrl?: string | null) {
+	if (!rawUrl) {
+		return "not configured";
+	}
+	try {
+		const url = new URL(rawUrl);
+		return `${url.protocol}//${url.hostname}:${url.port || "(default)"}${url.pathname === "/" ? "" : url.pathname}`;
+	} catch {
+		return "invalid URL";
+	}
+}
+
+{
+	const mediaConnection = getMediaQueueConnection();
+	logger.log("media_worker.endpoints", {
+		"redis.media": `${mediaConnection.host}:${mediaConnection.port}/${mediaConnection.db ?? 0}`,
+		"redis.thumbQueue": formatEndpoint(getThumbQueueUrl()),
+		"redis.descriptionQueue": formatEndpoint(getDescriptionQueueUrl()),
+		"redis.visualQueue": formatEndpoint(getVisualQueueUrl()),
+		"kv.thumb": formatEndpoint(process.env.THUMB_KV_URL?.trim() || process.env.REDIS_URL?.trim()),
+	});
+}
 
 const queue = new Queue(mediaQueueName, {
 	connection: getMediaQueueConnection(),

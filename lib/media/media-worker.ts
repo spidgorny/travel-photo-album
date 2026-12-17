@@ -31,7 +31,7 @@ import {
 thumbJobActions,
 thumbQueueName,
 thumbQueuePrefix,
-thumbQueueUrl,
+getThumbQueueUrl,
 } from "../media/thumb-jobs.ts";
 import {
 buildGeneratedImageThumb,
@@ -73,7 +73,7 @@ legacyEnsureSectionThumb: legacyEnsureSectionThumbJobName,
 
 export function getMediaRedisUrl() {
 const redisUrl =
-thumbQueueUrl ||
+getThumbQueueUrl() ||
 process.env.BULLMQ_REDIS_URL?.trim() ||
 process.env.THUMB_KV_URL?.trim() ||
 process.env.REDIS_URL?.trim();

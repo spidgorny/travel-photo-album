@@ -4,6 +4,9 @@ import {
 	computeRecentJobsPerMinute,
 	summarizeMediaPipelineSteps,
 } from "../lib/system/queue-info.ts";
+import { getThumbQueueUrl } from "../lib/media/thumb-jobs.ts";
+import { getDescriptionQueueUrl } from "../lib/media/description-jobs.ts";
+import { getVisualQueueUrl } from "../lib/media/visual-jobs.ts";
 
 const NOW = 1_800_000_000_000;
 
@@ -54,6 +57,42 @@ test("computeRecentJobsPerMinute uses trailing finish timestamps, not capped ret
 		0,
 	);
 	assert.equal(computeRecentJobsPerMinute([], { nowMs: NOW }), null);
+});
+
+test("queue URL getters resolve dynamically instead of using stale import-time values", () => {
+	const keys = [
+		"THUMB_QUEUE_URL",
+		"BULLMQ_REDIS_URL",
+		"DESCRIPTION_QUEUE_URL",
+		"VISUAL_QUEUE_URL",
+	] as const;
+	const previous = new Map(keys.map((key) => [key, process.env[key]]));
+
+	try {
+		process.env.THUMB_QUEUE_URL = "redis://127.0.0.1:6399";
+		process.env.DESCRIPTION_QUEUE_URL = "redis://127.0.0.1:6399";
+		process.env.VISUAL_QUEUE_URL = "redis://127.0.0.1:6399";
+		assert.equal(getThumbQueueUrl(), "redis://127.0.0.1:6399");
+		assert.equal(getDescriptionQueueUrl(), "redis://127.0.0.1:6399");
+		assert.equal(getVisualQueueUrl(), "redis://127.0.0.1:6399");
+
+		// Simulate Compose injecting container-network URLs after module import.
+		process.env.THUMB_QUEUE_URL = "redis://redis:6379";
+		process.env.DESCRIPTION_QUEUE_URL = "redis://redis:6379";
+		process.env.VISUAL_QUEUE_URL = "redis://redis:6379";
+		assert.equal(getThumbQueueUrl(), "redis://redis:6379");
+		assert.equal(getDescriptionQueueUrl(), "redis://redis:6379");
+		assert.equal(getVisualQueueUrl(), "redis://redis:6379");
+	} finally {
+		for (const key of keys) {
+			const value = previous.get(key);
+			if (value === undefined) {
+				delete process.env[key];
+			} else {
+				process.env[key] = value;
+			}
+		}
+	}
 });
 
 test("summarizeMediaPipelineSteps separates nested sub-steps without double-counting parents", () => {

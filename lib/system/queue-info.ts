@@ -3,11 +3,11 @@ import { getDescriptionQueue } from "../media/description-queue";
 import {
 	descriptionQueueName,
 	descriptionQueuePrefix,
-	descriptionQueueUrl,
+	getDescriptionQueueUrl,
 } from "../media/description-jobs";
 import { getScanQueue, scanQueueName, scanQueuePrefix } from "../media/scan-queue";
 import { getThumbQueue } from "../media/thumb-queue";
-import { thumbQueueName, thumbQueuePrefix, thumbQueueUrl } from "../media/thumb-jobs";
+import { getThumbQueueUrl, thumbQueueName, thumbQueuePrefix } from "../media/thumb-jobs";
 import { getVisualQueue } from "../media/visual-queue";
 import {
 	getVisualQueueUrl,
@@ -358,6 +358,8 @@ export function computeRecentJobsPerMinute(
 }
 
 export async function getQueueInfo() {
+	const thumbQueueUrl = getThumbQueueUrl();
+	const descriptionQueueUrl = getDescriptionQueueUrl();
 	const visualQueueUrl = getVisualQueueUrl();
 	const scanQueue = getScanQueue();
 	const [thumbQueue, descriptionQueue, visualQueue] = await Promise.all([

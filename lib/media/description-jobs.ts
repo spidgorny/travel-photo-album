@@ -6,6 +6,15 @@ export const descriptionQueueUrl =
 	process.env.BULLMQ_REDIS_URL?.trim() ||
 	"";
 
+export function getDescriptionQueueUrl() {
+	return (
+		process.env.DESCRIPTION_QUEUE_URL?.trim() ||
+		process.env.THUMB_QUEUE_URL?.trim() ||
+		process.env.BULLMQ_REDIS_URL?.trim() ||
+		descriptionQueueUrl
+	);
+}
+
 export const descriptionQueueName =
 	process.env.DESCRIPTION_QUEUE_NAME?.trim() || "description-jobs";
 export const descriptionQueuePrefix =
@@ -29,5 +38,5 @@ export interface GenerateImageDescriptionJob {
 export type DescriptionJobData = GenerateImageDescriptionJob;
 
 export function isDescriptionQueueConfigured() {
-	return descriptionQueueUrl.length > 0;
+	return getDescriptionQueueUrl().length > 0;
 }
