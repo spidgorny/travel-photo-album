@@ -90,3 +90,26 @@ Other findings, interpreted for the local-only deployment:
 - [ ] Consider reducing stack/path/connection details in API responses; these are not current local-deployment blockers.
 
 Suggested first PR: the traversal guard, the home page and the runtime fix are small, independent, and together turn this from "cannot run, unsafe" into "runnable and safe enough to test on the LAN".
+
+---
+
+## Addendum — 2026-12-17 review (baseline `8b644ce`, pnpm/Node 24)
+
+The architecture is now aligned with the project goal: folder scans fan out through `media` (thumbnail/EXIF/pHash → Kvrocks) into parallel `description` (Ollama captions) and `visual` (SigLIP 2 vectors) queues, both upserting into Typesense for text and visual search. The home/album UI, bookmarkable lightbox URLs (`?photo=`), `/health` service widgets, and the `/queues` pipeline visualization (per-stage load, `workers×concurrency`, throughput, histograms, media step breakdown) all work. Sprints 1–3 above are largely done; the remaining issues are operational saturation and hardening, not missing features.
+
+Current live bottlenecks (measured):
+
+- **Ollama descriptions are the end-to-end ceiling**: ~6–8 completions/min against a ~37–40k backlog. Media and SigLIP stages finish far faster than captions drain.
+- **NAS source reads dominate the media stage** (~86% typical per-job share, ~0.5–3.4 s/file through Docker VirtioFS). Raising media concurrency from 2 to 4 did not help; the fix landed instead was removing a redundant full-resolution dominant-colour extraction (dimension step 1,122 ms → 56 ms) and generating only the requested video frame during warmup (was all 10 frames).
+- **SigLIP 2 server is single-threaded** (`HTTPServer`), capping visual throughput regardless of worker count.
+
+Next priorities:
+
+1. **Fix the search-indexer crash loop**: full rebuilds still abort on sections whose metadata lived on the now-disabled disk `thumbPath` (e.g. `p-photos`). Skip sections with no Kvrocks metadata when they have no existing index documents, or migrate those sections explicitly.
+2. **Bound `/api/queue-info` cost**: it hydrates up to 1,000 completed + 1,000 failed jobs per queue (×4 queues) per poll with no timeouts — one unreachable queue hangs the dashboard (observed >120 s when the `nextjs` container held a stale host `DESCRIPTION_QUEUE_URL`). Add per-queue timeouts, degrade gracefully, and/or cache the snapshot server-side for a few seconds.
+3. **Decide the auth posture**: there is still no middleware/session protection; mutating/expensive endpoints (`PATCH /api/meta`, `POST /api/describe`, `POST /api/visual`, `POST /api/scans`, `POST /api/search-rebuild`) are unauthenticated. Either bind to LAN behind a reverse proxy by policy, or restore NextAuth protection. Also strip stack traces from production error responses.
+4. **Scale the caption stage**: faster/quantized vision model, higher Ollama parallelism (`OLLAMA_NUM_PARALLEL`), or newest-first prioritization so fresh scans caption before the 40k backlog.
+5. **Run the media worker on the host** (native `/Volumes/photo` access) or add a local SSD cache, to bypass VirtioFS read overhead; re-measure step breakdown afterwards.
+6. **Deduplicate visual indexing**: the fingerprint/date/upsert logic exists in three places (`scripts/index-visual.ts`, `lib/media/visual-worker.ts`, `app/api/visual`). Extract one service used by all three, and route on-demand API calls through the queue instead of synchronous work where possible.
+7. **Backups**: Kvrocks RSS reached ~2.5 GiB; schedule snapshots and test restore (the new `pnpm ingest:kvrocks` script covers host↔server copies). Also snapshot Typesense after rebuilds — the `photo_search_groups` corruption incident showed derived indexes need recovery drills.
+8. **Reduce lock durations / surface stalled jobs**: media 600 s and description 1800 s locks make orphaned “active” jobs linger for 10–30 min after worker restarts, inflating active counts beyond `workers×concurrency`. Shorten locks (workers renew automatically) and/or flag stalled jobs in the UI.
