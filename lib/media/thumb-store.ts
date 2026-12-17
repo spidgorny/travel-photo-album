@@ -498,7 +498,7 @@ export async function getImageDimensions(
 	filePath,
 	variant = `w${thumbnailTargetWidth}-jpeg`,
 	sourceBuffer = undefined,
-	{ kvOnly = false } = {},
+	{ kvOnly = false, skipDominantColor = false } = {},
 ) {
 	if (isVideoPath(filePath)) {
 		return {
@@ -525,8 +525,13 @@ export async function getImageDimensions(
 	const discovered =
 		getDimensionsFromJson(section, filePath) ??
 		(sourceBuffer ? await getDimensionsFromBuffer(sourceBuffer) : getDimensionsFromFile(section, filePath));
-	const dominantColor = discovered.dominantColor ??
-		(sourceBuffer ? await getDominantColorFromBuffer(sourceBuffer) : await getDominantColor(section, filePath));
+	const dominantColor =
+		discovered.dominantColor ??
+		(skipDominantColor
+			? null
+			: sourceBuffer
+				? await getDominantColorFromBuffer(sourceBuffer)
+				: await getDominantColor(section, filePath));
 	const enriched = {
 		...discovered,
 		dominantColor,
@@ -569,7 +574,9 @@ export async function buildGeneratedImageThumb(
 	const fullPath = joinContainedSectionPath(section.path, filePath);
 	const sourceInput = sourceBuffer ?? fullPath;
 	const dimensionsStartedAt = Date.now();
-	const dimensions = await getImageDimensions(section, filePath, variant, sourceBuffer);
+	const dimensions = await getImageDimensions(section, filePath, variant, sourceBuffer, {
+		skipDominantColor: true,
+	});
 	options?.onTiming?.({
 		label: "parse thumbnail dimensions",
 		status: "done",
@@ -593,6 +600,14 @@ export async function buildGeneratedImageThumb(
 		status: "done",
 		durationMs: Date.now() - dominantColorStartedAt,
 	});
+	// Persist dimensions with the thumbnail-derived dominant colour, replacing the
+	// placeholder stored by getImageDimensions when full-source extraction was skipped.
+	await storeDimensions(
+		section.name,
+		filePath,
+		{ ...dimensions, dominantColor },
+		variant,
+	);
 	return {
 		buffer,
 		mimeType: "image/jpeg",
