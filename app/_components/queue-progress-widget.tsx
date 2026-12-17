@@ -113,28 +113,33 @@ export function QueueProgressWidget() {
 	}
 
 	const queuesByLabel = new Map((data.queue.queues ?? []).map((item) => [item.label, item]));
+	const scanQueueInfo = queuesByLabel.get("scan");
 	const scanJobs = scans.data?.scans ?? [];
-	const scanActive = scanJobs.filter((scan) => scan.state === "active").length;
-	const scanWaiting = scanJobs.filter(
+	const fallbackScanActive = scanJobs.filter((scan) => scan.state === "active").length;
+	const fallbackScanWaiting = scanJobs.filter(
 		(scan) => scan.state === "waiting" || scan.state === "delayed",
 	).length;
-	const scanCompleted = scanJobs.filter((scan) => scan.state === "completed").length;
-	const scanFailed = scanJobs.filter((scan) => scan.state === "failed").length;
-	const scanQueued = scanActive + scanWaiting;
+	const fallbackScanCompleted = scanJobs.filter((scan) => scan.state === "completed").length;
+	const fallbackScanFailed = scanJobs.filter((scan) => scan.state === "failed").length;
+	const scanStats = scanQueueInfo
+		? summarizeCounts(scanQueueInfo.counts)
+		: {
+				queued: fallbackScanActive + fallbackScanWaiting,
+				active: fallbackScanActive,
+				completed: fallbackScanCompleted,
+				failed: fallbackScanFailed,
+				percentDone: computeQueueBarProgress({
+					queued: fallbackScanActive + fallbackScanWaiting,
+					active: fallbackScanActive,
+					completed: fallbackScanCompleted,
+				}),
+			};
 
 	const bars: VerticalQueueBarItem[] = [
 		{
 			id: "scan",
 			label: "Scan",
-			queued: scanQueued,
-			active: scanActive,
-			completed: scanCompleted,
-			failed: scanFailed,
-			percentDone: computeQueueBarProgress({
-				queued: scanQueued,
-				active: scanActive,
-				completed: scanCompleted,
-			}),
+			...scanStats,
 			accent: "cyan",
 		},
 		{
@@ -157,8 +162,12 @@ export function QueueProgressWidget() {
 		},
 	];
 
-	const totalQueued = data.queue.totalQueued + scanQueued;
-	const totalActive = data.queue.counts.active + scanActive;
+	const totalQueued = scanQueueInfo
+		? data.queue.totalQueued
+		: data.queue.totalQueued + scanStats.queued;
+	const totalActive = scanQueueInfo
+		? data.queue.counts.active
+		: data.queue.counts.active + scanStats.active;
 
 	return (
 		<Link href="/queues" className={cardClassName}>

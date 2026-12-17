@@ -260,18 +260,16 @@ export function QueueDashboard({
 									</p>
 								</div>
 								<div className="mt-5 grid gap-5 xl:grid-cols-2">
-									{perQueueStats.some((singleQueue) => singleQueue.durationHistogram.length > 0) ? (
-										perQueueStats
-											.filter((singleQueue) => singleQueue.durationHistogram.length > 0)
-											.map((singleQueue) => (
-												<QueueRuntimeHistogramCard
-													key={`${singleQueue.label}:histogram`}
-													label={singleQueue.label}
-													averageSuccessfulJobTimeMs={singleQueue.averageSuccessfulJobTimeMs}
-													sampledSuccessfulJobs={singleQueue.sampledSuccessfulJobs}
-													durationHistogram={singleQueue.durationHistogram}
-												/>
-											))
+									{perQueueStats.length > 0 ? (
+										perQueueStats.map((singleQueue) => (
+											<QueueRuntimeHistogramCard
+												key={`${singleQueue.label}:histogram`}
+												label={formatQueueDisplayLabel(singleQueue.label)}
+												averageSuccessfulJobTimeMs={singleQueue.averageSuccessfulJobTimeMs}
+												sampledSuccessfulJobs={singleQueue.sampledSuccessfulJobs}
+												durationHistogram={singleQueue.durationHistogram}
+											/>
+										))
 									) : (
 										<div className="rounded-[1.25rem] border border-dashed border-white/10 bg-slate-900/40 px-5 py-6 text-sm text-slate-400 xl:col-span-2">
 											No histogram buckets are available yet. The backend only draws these once preserved completed jobs include runtime timestamps.
@@ -401,6 +399,27 @@ function QueueRuntimeHistogramCard({
 }) {
 	const maxCount = Math.max(...durationHistogram.map((bucket) => bucket.count), 1);
 
+	if (!durationHistogram.length) {
+		return (
+			<div className="rounded-[1.5rem] border border-white/10 bg-slate-950/50 p-4 shadow-xl shadow-black/20">
+				<div className="flex flex-wrap items-end justify-between gap-3">
+					<div>
+						<h3 className="text-lg font-semibold capitalize text-white">{label} runtime histogram</h3>
+						<p className="mt-2 text-sm text-slate-400">
+							No preserved successful jobs with runtime timestamps yet.
+						</p>
+					</div>
+					<div className="text-right">
+						<p className="text-xs uppercase tracking-[0.18em] text-slate-500">Average success time</p>
+						<p className="mt-2 text-xl font-semibold text-white">
+							{formatDuration(averageSuccessfulJobTimeMs)}
+						</p>
+					</div>
+				</div>
+			</div>
+		);
+	}
+
 	return (
 		<div className="rounded-[1.5rem] border border-white/10 bg-slate-950/50 p-4 shadow-xl shadow-black/20">
 			<div className="flex flex-wrap items-end justify-between gap-3">
@@ -446,6 +465,16 @@ function QueueRuntimeHistogramCard({
 			</p>
 		</div>
 	);
+}
+
+function formatQueueDisplayLabel(label: string) {
+	const labels: Record<string, string> = {
+		scan: "Folder scans",
+		media: "Media (thumb-jobs)",
+		description: "Description (Ollama)",
+		visual: "Visual (SigLIP 2)",
+	};
+	return labels[label] ?? label;
 }
 
 function formatNumber(value: number) {

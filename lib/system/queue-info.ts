@@ -5,6 +5,7 @@ import {
 	descriptionQueuePrefix,
 	descriptionQueueUrl,
 } from "../media/description-jobs";
+import { getScanQueue, scanQueueName, scanQueuePrefix } from "../media/scan-queue";
 import { getThumbQueue } from "../media/thumb-queue";
 import { thumbQueueName, thumbQueuePrefix, thumbQueueUrl } from "../media/thumb-jobs";
 import { getVisualQueue } from "../media/visual-queue";
@@ -41,6 +42,7 @@ type QueueTimingStats = {
 
 export async function getQueueInfo() {
 	const visualQueueUrl = getVisualQueueUrl();
+	const scanQueue = getScanQueue();
 	const [thumbQueue, descriptionQueue, visualQueue] = await Promise.all([
 		getThumbQueue(),
 		getDescriptionQueue(),
@@ -49,6 +51,13 @@ export async function getQueueInfo() {
 
 	const queueInfos = (
 		await Promise.all([
+			getSingleQueueInfo({
+				label: "scan",
+				queue: scanQueue,
+				connectionUrl: thumbQueueUrl || null,
+				name: scanQueueName,
+				prefix: scanQueuePrefix,
+			}),
 			getSingleQueueInfo({
 				label: "media",
 				queue: thumbQueue,
@@ -77,8 +86,12 @@ export async function getQueueInfo() {
 		return {
 			configured: false,
 			connectionUrl: thumbQueueUrl || descriptionQueueUrl || visualQueueUrl || null,
-			name: [thumbQueueName, descriptionQueueName, visualQueueName].filter(Boolean).join(", "),
-			prefix: [thumbQueuePrefix, descriptionQueuePrefix, visualQueuePrefix].filter(Boolean).join(", "),
+			name: [scanQueueName, thumbQueueName, descriptionQueueName, visualQueueName]
+				.filter(Boolean)
+				.join(", "),
+			prefix: [scanQueuePrefix, thumbQueuePrefix, descriptionQueuePrefix, visualQueuePrefix]
+				.filter(Boolean)
+				.join(", "),
 			counts: emptyQueueCounts(),
 			totalQueued: 0,
 			totalProcessed: 0,
@@ -123,7 +136,7 @@ async function getSingleQueueInfo({
 	name,
 	prefix,
 }: {
-	label: "media" | "description" | "visual";
+	label: "scan" | "media" | "description" | "visual";
 	queue: Queue | null;
 	connectionUrl: string | null;
 	name: string;

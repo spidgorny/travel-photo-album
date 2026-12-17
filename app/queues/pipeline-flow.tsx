@@ -89,17 +89,23 @@ export function PipelineFlow({ queue, throughputByQueue }: PipelineFlowProps) {
 	const queuesByLabel = new Map((queue.queues ?? []).map((item) => [item.label, item]));
 	const procByLabel = new Map((processData?.queues ?? []).map((item) => [item.label, item]));
 
-	const activeScans = (scans.data?.scans ?? []).filter((scan) => scan.state === "active").length;
-	const waitingScans = (scans.data?.scans ?? []).filter(
-		(scan) => scan.state === "waiting" || scan.state === "delayed",
-	).length;
+	const scanQueueInfo = queuesByLabel.get("scan");
+	const activeScans =
+		scanQueueInfo?.counts.active ??
+		(scans.data?.scans ?? []).filter((scan) => scan.state === "active").length;
+	const waitingScans =
+		scanQueueInfo?.counts.waiting ??
+		(scans.data?.scans ?? []).filter(
+			(scan) => scan.state === "waiting" || scan.state === "delayed",
+		).length;
+	const delayedScans = scanQueueInfo?.counts.delayed ?? 0;
 	const scanWorkers = scans.data?.workers ?? 0;
 	const scanLoad = computeStageLoadState({
 		workers: scanWorkers,
 		active: activeScans,
 		waiting: waitingScans,
-		delayed: 0,
-		configured: Boolean(scans.data),
+		delayed: delayedScans,
+		configured: Boolean(scanQueueInfo?.configured || scans.data),
 	});
 
 	const scanStage: StageCardData = {
@@ -107,17 +113,21 @@ export function PipelineFlow({ queue, throughputByQueue }: PipelineFlowProps) {
 		step: "Stage 1",
 		title: "Folder Discovery",
 		subtitle: "Walks disk folders & bulk-enqueues",
-		queueName: "folder-scans",
+		queueName: scanQueueInfo?.name ?? "folder-scans",
 		accent: "cyan",
 		state: scanLoad.state,
 		workers: scanWorkers,
 		active: activeScans,
 		waiting: waitingScans,
-		delayed: 0,
-		completed: (scans.data?.scans ?? []).filter((scan) => scan.state === "completed").length,
-		failed: (scans.data?.scans ?? []).filter((scan) => scan.state === "failed").length,
-		jobsPerMinute: null,
-		avgTimeMs: null,
+		delayed: delayedScans,
+		completed:
+			scanQueueInfo?.counts.completed ??
+			(scans.data?.scans ?? []).filter((scan) => scan.state === "completed").length,
+		failed:
+			scanQueueInfo?.counts.failed ??
+			(scans.data?.scans ?? []).filter((scan) => scan.state === "failed").length,
+		jobsPerMinute: throughputByQueue.scan?.jobsPerMinute ?? null,
+		avgTimeMs: scanQueueInfo?.averageSuccessfulJobTimeMs ?? null,
 		currentFile: scans.data?.scans.find((s) => s.state === "active")?.section ?? null,
 		loadPercent: scanLoad.loadPercent,
 	};
