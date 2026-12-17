@@ -1,8 +1,6 @@
-import { createHash } from "node:crypto";
-import fs from "node:fs/promises";
 import invariant from "tiny-invariant";
 import { getConfig, type ConfigSection } from "../config/config.ts";
-import { getStoredMetaDate, readStoredMetaForFile } from "./file-meta.ts";
+import { readStoredMetaForFile } from "./file-meta.ts";
 import { hasHiddenPathSegment } from "./files.ts";
 import {
 	getEnsureSectionThumbVariant,
@@ -15,17 +13,13 @@ import {
 } from "./thumb-store.ts";
 import { visualJobActions, type VisualJobData } from "./visual-jobs.ts";
 import {
-	ensureVisualCollection,
-	getVisualFingerprint,
-	getVisualModelId,
-	upsertVisualDocument,
-	visualDocumentId,
-	visualEmbedding,
-} from "../search/visual-search.ts";
+	indexVisualThumbnail,
+	readThumbnailBuffer,
+	resolveVisualDate,
+} from "../search/visual-indexing.ts";
 import { Logger } from "../system/logger.ts";
 
 const logger = new Logger("visual-worker");
-const ensuredCollections = new Set<string>();
 const defaultVisualWorkerLockDurationMs = 2 * 60 * 1000;
 
 export const visualWorkerJobNames = {
@@ -73,20 +67,6 @@ export async function processVisualJob(jobName: string, payload: VisualJobData) 
 	}
 }
 
-async function readThumbBuffer(thumb: {
-	kind: string;
-	buffer?: Buffer;
-	path?: string;
-}): Promise<Buffer> {
-	if (thumb.kind === "buffer" && thumb.buffer?.length) {
-		return thumb.buffer;
-	}
-	if (thumb.path) {
-		return fs.readFile(thumb.path);
-	}
-	throw new Error("Thumbnail payload missing");
-}
-
 async function warmVisualEmbedding(payload: VisualJobData) {
 	const sectionId = Number(payload?.sectionId);
 	const section = resolveVisualSection(sectionId, payload?.section);
@@ -122,63 +102,41 @@ async function warmVisualEmbedding(payload: VisualJobData) {
 			reason: "missing-thumbnail",
 		};
 	}
-	const buffer = await readThumbBuffer(storedThumb);
-
-	const model = await getVisualModelId();
+	const buffer = await readThumbnailBuffer(storedThumb);
 	const meta = await readStoredMetaForFile(section, filePath);
-	const date = getStoredMetaDate(relative, meta) ?? "undated";
+	const date = await resolveVisualDate({
+		section,
+		filePath,
+		meta,
+		allowFileStat: false,
+	});
 
-	const fingerprint = createHash("sha256")
-		.update(model)
-		.update(date)
-		.update(buffer)
-		.digest("hex");
-
-	if (!payload.force) {
-		const existingFingerprint = await getVisualFingerprint(
-			model,
-			visualDocumentId(section.name, relative),
-		).catch(() => null);
-		if (existingFingerprint === fingerprint) {
-			return {
-				action: visualWorkerJobNames.generateVisualEmbedding,
-				filePath: relative,
-				skipped: true,
-				reason: "already-vectorized",
-			};
-		}
-	}
-
-	const embedding = await visualEmbedding("image", buffer.toString("base64"));
-	if (embedding.model_id !== model) {
-		throw new Error("SigLIP model changed during vectorization");
-	}
-
-	const collectionKey = `${model}:${embedding.vector.length}`;
-	if (!ensuredCollections.has(collectionKey)) {
-		await ensureVisualCollection(model, embedding.vector.length);
-		ensuredCollections.add(collectionKey);
-	}
-
-	await upsertVisualDocument(
-		model,
-		section.name,
-		relative,
+	const result = await indexVisualThumbnail({
+		section,
+		filePath,
 		date,
-		fingerprint,
-		embedding.vector,
-	);
+		buffer,
+		force: Boolean(payload.force),
+	});
+	if (result.status === "unchanged") {
+		return {
+			action: visualWorkerJobNames.generateVisualEmbedding,
+			filePath: relative,
+			skipped: true,
+			reason: "already-vectorized",
+		};
+	}
 
 	logger.log("visual_worker.vectorized", {
 		"visual_worker.result": "succeeded",
 		"media.file_path": relative,
-		"vector.dimensions": embedding.vector.length,
+		"vector.dimensions": result.dimensions,
 	});
 
 	return {
 		action: visualWorkerJobNames.generateVisualEmbedding,
 		filePath: relative,
-		dimensions: embedding.vector.length,
-		model,
+		dimensions: result.dimensions,
+		model: result.model,
 	};
 }

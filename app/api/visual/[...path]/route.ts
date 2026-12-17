@@ -1,11 +1,8 @@
-import { createHash } from "node:crypto";
-import fs from "node:fs/promises";
 import { NextResponse } from "next/server";
 import invariant from "tiny-invariant";
 import { getConfig } from "../../../../lib/config/config";
 import { getSectionById, isSafePathSegments, jsonError } from "../../../../lib/api/api-route";
-import { getStoredMetaDate, readStoredMetaForFile } from "../../../../lib/media/file-meta";
-import { joinContainedSectionPath } from "../../../../lib/media/files";
+import { readStoredMetaForFile } from "../../../../lib/media/file-meta";
 import {
 	ensureSectionThumb,
 	isSupportedMediaPath,
@@ -13,32 +10,20 @@ import {
 } from "../../../../lib/media/thumb-store";
 import { SearchIndexUnavailableError } from "../../../../lib/search/search-index";
 import {
-	ensureVisualCollection,
+	indexVisualThumbnail,
+	readThumbnailBuffer,
+	resolveVisualDate,
+} from "../../../../lib/search/visual-indexing";
+import {
 	getVisualEmbedding,
 	getVisualModelId,
-	upsertVisualDocument,
 	visualDocumentId,
-	visualEmbedding,
 } from "../../../../lib/search/visual-search";
 
 interface RouteContext {
 	params: Promise<{
 		path?: string[];
 	}>;
-}
-
-async function readThumbBuffer(thumb: {
-	kind: string;
-	buffer?: Buffer;
-	path?: string;
-}): Promise<Buffer> {
-	if (thumb.kind === "buffer" && thumb.buffer?.length) {
-		return thumb.buffer;
-	}
-	if (thumb.path) {
-		return fs.readFile(thumb.path);
-	}
-	throw new Error("Thumbnail payload missing");
 }
 
 export async function GET(_request: Request, { params }: RouteContext) {
@@ -105,52 +90,33 @@ export async function POST(_request: Request, { params }: RouteContext) {
 		const model = await getVisualModelId();
 		const storedThumb = await readStoredSectionThumb(section, filePath, undefined, undefined);
 		const thumb = storedThumb ?? (await ensureSectionThumb(section, filePath, undefined, undefined));
-		const buffer = await readThumbBuffer(thumb);
+		const buffer = await readThumbnailBuffer(thumb);
 
-		const embedding = await visualEmbedding("image", buffer.toString("base64"));
-		if (embedding.model_id !== model) {
-			throw new Error("SigLIP model changed during vectorization");
-		}
-
-		const relative = filePath.join("/");
 		const meta = await readStoredMetaForFile(section, filePath);
-		let date = getStoredMetaDate(relative, meta) ?? "undated";
-		if (date === "undated" && section.path) {
-			try {
-				const fullPath = joinContainedSectionPath(section.path, filePath);
-				const stat = await fs.stat(fullPath).catch(() => null);
-				if (stat) {
-					date = stat.mtime.toISOString().slice(0, 10);
-				}
-			} catch {
-				// Original media mount may be offline; keep "undated".
-			}
-		}
+		const date = await resolveVisualDate({
+			section,
+			filePath,
+			meta,
+			allowFileStat: true,
+		});
 
-		const fingerprint = createHash("sha256")
-			.update(model)
-			.update(date)
-			.update(buffer)
-			.digest("hex");
-
-		await ensureVisualCollection(model, embedding.vector.length);
-		await upsertVisualDocument(
-			model,
-			section.name,
-			relative,
+		const result = await indexVisualThumbnail({
+			section,
+			filePath,
 			date,
-			fingerprint,
-			embedding.vector,
-		);
+			buffer,
+			force: true,
+			model,
+		});
 
 		return NextResponse.json(
 			{
 				ok: true,
 				available: true,
-				model,
+				model: result.model,
 				indexed: true,
-				dimensions: embedding.vector.length,
-				vector: embedding.vector,
+				dimensions: result.dimensions,
+				vector: result.embedding,
 			},
 			{ headers: { "Cache-Control": "no-store" } },
 		);

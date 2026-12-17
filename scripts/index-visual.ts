@@ -1,13 +1,11 @@
 import "../lib/system/load-env.ts";
-import { createHash } from "node:crypto";
-import fs from "node:fs/promises";
 import { getConfig } from "../lib/config/config.ts";
 import { getSectionById } from "../lib/api/api-route.ts";
-import { readStoredMetaForFile, getStoredMetaDate } from "../lib/media/file-meta.ts";
-import { joinContainedSectionPath } from "../lib/media/files.ts";
+import { readStoredMetaForFile } from "../lib/media/file-meta.ts";
 import { boundScanEntries, readScanDirectory } from "../lib/media/scan-path.ts";
 import { closeThumbKvClient, getThumbKvClient, isSupportedMediaPath, readStoredSectionThumb } from "../lib/media/thumb-store.ts";
-import { ensureVisualCollection, getVisualFingerprint, getVisualModelId, upsertVisualDocument, visualDocumentId, visualEmbedding } from "../lib/search/visual-search.ts";
+import { getVisualModelId, visualEmbedding } from "../lib/search/visual-search.ts";
+import { indexVisualThumbnail, resolveVisualDate } from "../lib/search/visual-indexing.ts";
 import type { ConfigSection } from "../lib/config/config.ts";
 import { Logger } from "../lib/system/logger.ts";
 
@@ -44,7 +42,6 @@ async function main() {
 	const probe = await visualEmbedding("text", "a photo");
 	if (probe.model_id !== model) throw new Error("SigLIP model changed during initialization");
 	let processed = 0, indexed = 0, unchanged = 0, missing = 0;
-	let collectionReady = false;
 	for await (const filePath of files(section)) {
 		if (processed >= limit) break;
 		processed++;
@@ -61,22 +58,24 @@ async function main() {
 		}
 		const relative = filePath.join("/");
 		const meta = await readStoredMetaForFile(section, filePath);
-		const fullPath = joinContainedSectionPath(section.path, filePath);
-		const storedDate = getStoredMetaDate(fullPath, meta);
-		const date = storedDate || (await fs.stat(fullPath)).mtime.toISOString().slice(0, 10);
-		const fingerprint = createHash("sha256").update(model).update(date).update(thumb.buffer).digest("hex");
-		if (!collectionReady) {
-			await ensureVisualCollection(model, probe.vector.length);
-			collectionReady = true;
-		}
-		if (await getVisualFingerprint(model, visualDocumentId(section.name, relative)) === fingerprint) {
+		const date = await resolveVisualDate({
+			section,
+			filePath,
+			meta,
+			allowFileStat: true,
+		});
+		const result = await indexVisualThumbnail({
+			section,
+			filePath,
+			date,
+			buffer: thumb.buffer,
+			force: false,
+			model,
+		});
+		if (result.status === "unchanged") {
 			unchanged++;
 			continue;
 		}
-		const embedding = await visualEmbedding("image", thumb.buffer.toString("base64"));
-		if (embedding.model_id !== model || embedding.vector.length !== probe.vector.length)
-			throw new Error("SigLIP image and text embeddings do not match");
-		await upsertVisualDocument(model, section.name, relative, date, fingerprint, embedding.vector);
 		indexed++;
 		logger.log(`Indexed ${relative} (${processed} processed)`);
 	}
