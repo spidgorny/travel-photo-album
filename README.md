@@ -154,7 +154,7 @@ When a folder contains only undated photos, the gallery instead provides a filen
 
 ### Prerequisites
 
-- Node.js 24 and Yarn 1
+- Node.js 24 and pnpm 12
 - access to the media folders referenced by `config.json`
 - optional: Docker Desktop for Typesense, Kvrocks, Redis, and worker containers
 - optional: `ffmpeg` for video thumbnail generation workflows
@@ -162,7 +162,7 @@ When a folder contains only undated photos, the gallery instead provides a filen
 ### 1. Install dependencies
 
 ```bash
-yarn install --frozen-lockfile
+pnpm install --frozen-lockfile
 ```
 
 ### 2. Configure collections
@@ -296,9 +296,9 @@ By default the Docker `description-worker` talks to **host Ollama** via `host.do
 Recursively scan one collection and enqueue work for all nested folders:
 
 ```bash
-yarn warmup:thumbs 5
-yarn warmup:thumbs "P:/Photos"
-yarn benchmark:thumbs --width 100 --delay-ms 100
+pnpm warmup:thumbs 5
+pnpm warmup:thumbs "P:/Photos"
+pnpm benchmark:thumbs --width 100 --delay-ms 100
 ```
 
 ### Face indexing and person-name search
@@ -335,7 +335,7 @@ uv run python scripts/index-faces.py --section 4 --people-file ./people.json
 uv run python scripts/index-faces.py --people-file ./people.json --force
 ```
 
-The script writes InsightFace results into Kvrocks under a dedicated face namespace. The app and search indexer then read `personNames` from Kvrocks, so searching for a known person name works after you rerun `yarn index:search`.
+The script writes InsightFace results into Kvrocks under a dedicated face namespace. The app and search indexer then read `personNames` from Kvrocks, so searching for a known person name works after you rerun `pnpm index:search`.
 
 Optional flags:
 
@@ -345,27 +345,27 @@ Optional flags:
 ### Queue a full collection scan
 
 ```bash
-yarn queue:scan 5
-docker compose run --rm media-worker yarn queue:scan 5
+pnpm queue:scan 5
+docker compose run --rm media-worker pnpm queue:scan 5
 ```
 
 ### Run the workers directly
 
 ```bash
-yarn worker:media
-yarn worker:description
+pnpm worker:media
+pnpm worker:description
 ```
 
 ### Backfill geolocation from stored GPS
 
 ```bash
-yarn index:geolocation
-yarn index:geolocation --force
+pnpm index:geolocation
+pnpm index:geolocation --force
 ```
 
 This scans stored metadata in Kvrocks and fills in reverse-geocoded city information where possible.
 Previously indexed photos without GPS metadata need their original volumes mounted
-and a forced media scan (`yarn queue:scan <collection> --force`) before this
+and a forced media scan (`pnpm queue:scan <collection> --force`) before this
 backfill can derive cities. Not every photo contains GPS coordinates.
 
 ### Migrate Kvrocks metadata to v2
@@ -373,13 +373,13 @@ backfill can derive cities. Not every photo contains GPS coordinates.
 V2 stores each file's metadata separately with a per-directory index and is the default for new installations. Disk `thumbPath` metadata is unchanged. On an existing v1 installation, explicitly set `KV_METADATA_VERSION=1` in every process until migration and coordinated cutover are complete; do not allow v1 and v2 writers to run together.
 
 1. Stop **all** app servers, media/description workers, indexers, and metadata scripts that could write metadata. Keep Kvrocks running and take a verified consistent backup.
-2. Run `yarn migrate:metadata-v2` for a dry run. Resolve inaccessible collections, conflicting legacy aliases, and unmapped keys before proceeding.
-3. Run `yarn migrate:metadata-v2 --apply --writers-stopped`. This retains v1 keys, does not overwrite existing v2 files, and can be rerun. Use `--section <name>` to migrate one collection, but complete all collections before switching versions.
+2. Run `pnpm migrate:metadata-v2` for a dry run. Resolve inaccessible collections, conflicting legacy aliases, and unmapped keys before proceeding.
+3. Run `pnpm migrate:metadata-v2 --apply --writers-stopped`. This retains v1 keys, does not overwrite existing v2 files, and can be rerun. Use `--section <name>` to migrate one collection, but complete all collections before switching versions.
 4. Set `KV_METADATA_VERSION=2` in the environment of **every** app and worker process, including any `.env.local` overrides. Restart local processes and recreate Docker containers to apply the environment.
 
 Do not run older writers after switching: they write v1 while v2 readers prefer v2. V1 keys are retained for recovery, but switching back to v1 after new v2 writes requires reconciliation or a backup; it is not an automatic rollback. In v2 mode, geolocation indexing scans v2 records, so migrate legacy entries first.
 
-When collections are offline, `yarn migrate:metadata-v2 --registry-only` previews migration using stored file-path registries without reading the originals. Add `--apply --writers-stopped` to migrate the directories it can identify. Unmapped v1 keys remain untouched and v2 reads fall back to them when the relevant directory is accessed. This is a partial migration: v2-only scans and coverage reports can omit unmapped entries. Re-run the full migration when the collection paths are accessible; do not treat the migration as complete while keys remain unmapped.
+When collections are offline, `pnpm migrate:metadata-v2 --registry-only` previews migration using stored file-path registries without reading the originals. Add `--apply --writers-stopped` to migrate the directories it can identify. Unmapped v1 keys remain untouched and v2 reads fall back to them when the relevant directory is accessed. This is a partial migration: v2-only scans and coverage reports can omit unmapped entries. Re-run the full migration when the collection paths are accessible; do not treat the migration as complete while keys remain unmapped.
 
 Disk-backed `meta.json` updates use a per-directory `meta.json.lock` directory.
 If a writer crashes, a later update can time out on its abandoned lock. Stop
@@ -393,8 +393,8 @@ race the check. Keep media roots writable only by trusted local processes.
 ### Backfill missing perceptual hashes from stored thumbnails
 
 ```bash
-yarn index:phash 5
-yarn index:phash "P:/Photos" --force
+pnpm index:phash 5
+pnpm index:phash "P:/Photos" --force
 ```
 
 This script:
@@ -412,12 +412,12 @@ thumbnail resizing and compression.
 ### Build the search index
 
 ```bash
-yarn index:search
-yarn index:search --section 5
-yarn index:search --section "P:/Photos"
+pnpm index:search
+pnpm index:search --section 5
+pnpm index:search --section "P:/Photos"
 ```
 
-To rebuild automatically in Docker, run the `search-indexer` service. It executes `yarn index:search`
+To rebuild automatically in Docker, run the `search-indexer` service. It executes `pnpm index:search`
 on a loop, waits for Typesense health first, and receives `TYPESENSE_*` connection settings over the
 compose network.
 
@@ -456,7 +456,7 @@ Start the optional CPU inference service and run the independent indexer:
 
 ```bash
 docker compose --profile visual up -d siglip
-docker compose --profile visual run --rm visual-indexer yarn index:visual --section "collection-name" --limit 200
+docker compose --profile visual run --rm visual-indexer pnpm index:visual --section "collection-name" --limit 200
 ```
 
 The default limit is 200 discovered media files, not a random sample. Choose
@@ -484,13 +484,13 @@ Use these commands to validate changes:
 
 ```bash
 docker compose config --quiet
-yarn typecheck
-yarn lint
-yarn test
-yarn build
+pnpm typecheck
+pnpm lint
+pnpm test
+pnpm build
 ```
 
-`yarn lint` runs `eslint .`; CI runs the same checks and the Node test suite.
+`pnpm lint` runs `eslint .`; CI runs the same checks and the Node test suite.
 Integration tests require `redis-server` on `PATH`.
 
 ## Repository layout
@@ -534,20 +534,20 @@ redis/                 Local Redis persistence
 
 - confirm the collection path in `config.json`
 - verify Kvrocks and Redis connectivity if you use queue-backed storage
-- run `yarn warmup:thumbs <collection>`
+- run `pnpm warmup:thumbs <collection>`
 - ensure `media-worker` is running for queued jobs
 
 ### Search returns no results
 
 - make sure descriptions or city metadata exist
-- run `yarn index:search`
+- run `pnpm index:search`
 - verify the app or worker can reach `http://127.0.0.1:8108` locally, or `http://typesense:8108` from Docker services
 - if using generated descriptions, ensure the description worker and Ollama are configured
 
 ### pHash is missing
 
 - make sure thumbnails already exist
-- run `yarn index:phash <collection-id-or-name>`
+- run `pnpm index:phash <collection-id-or-name>`
 
 ### Docker storage keeps disappearing
 

@@ -27,7 +27,7 @@ async function main() {
 	const sectionIndex = args.indexOf("--section");
 	const sectionName = args[sectionIndex + 1];
 	if (sectionIndex < 0 || !sectionName || sectionName.startsWith("--"))
-		throw new Error("Usage: yarn index:visual --section NAME [--limit N | --all]");
+		throw new Error("Usage: pnpm index:visual --section NAME [--limit N | --all]");
 	const limitIndex = args.indexOf("--limit");
 	if (args.includes("--all") && limitIndex >= 0) throw new Error("Use --all or --limit, not both");
 	const limit = args.includes("--all") ? Infinity : limitIndex >= 0 ? Number(args[limitIndex + 1]) : 200;

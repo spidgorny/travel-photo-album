@@ -24,4 +24,4 @@ until curl -sf "${OLLAMA_BASE_URL:-http://host.docker.internal:11434}/api/tags" 
 	sleep 1
 done
 
-exec npm run worker:description
+exec pnpm run worker:description

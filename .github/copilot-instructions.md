@@ -1,7 +1,7 @@
 # Copilot instructions
 
-- Use Yarn: `yarn dev` starts required Docker services and the Next.js app.
-- Verify with `yarn typecheck`, `yarn lint`, `yarn test`, and `yarn build`.
+- Use pnpm: `pnpm dev` starts required Docker services and the Next.js app.
+- Verify with `pnpm typecheck`, `pnpm lint`, `pnpm test`, and `pnpm build`.
   Integration tests require `redis-server` on `PATH`.
 - This is a Next.js App Router application. Read the relevant guide in
   `node_modules/next/dist/docs/` before changing Next.js code.

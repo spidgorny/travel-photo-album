@@ -118,7 +118,7 @@ async function main() {
 		)
 	)
 		throw new Error(
-			"Usage: yarn migrate:metadata-v2 [--dry-run | --apply --writers-stopped] [--section name] [--registry-only]",
+			"Usage: pnpm migrate:metadata-v2 [--dry-run | --apply --writers-stopped] [--section name] [--registry-only]",
 		);
 	if (sectionIndex >= 0 && (!sectionInput || sectionInput.startsWith("--"))) {
 		throw new Error("--section requires a collection name or index");

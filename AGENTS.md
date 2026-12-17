@@ -9,25 +9,25 @@ Index every media file under the collections listed in `config.json`, enrich it,
 1. **Discover** — recursive scan per section (`scripts/warmup-thumbnails.ts`, `scripts/enqueue-collection-scan.ts`) or lazily on first API hit.
 2. **Thumbnail** — `sharp`/`ffmpeg` in `lib/media/thumb-store.ts`, written to Kvrocks (`THUMB_KV_*`, preferred) or `section.thumbPath` on disk.
 3. **Metadata** — EXIF/GPS/dimensions/dominant colour/pHash in `lib/media/file-meta.ts` + `lib/media/media-worker.ts`; reverse-geocoded city via `scripts/index-geolocation.ts`.
-4. **LLM enrichment** — Ollama vision captions mention scene, location cues and notable objects (`lib/media/image-description.ts`, own queue via `yarn worker:description`); face identities come from the Python pipeline. There is no bounding-box object detector — "objects" means caption text.
-5. **Search** — descriptions + cities + person names are indexed into Typesense (`lib/search/search-index.ts`, `yarn index:search`).
+4. **LLM enrichment** — Ollama vision captions mention scene, location cues and notable objects (`lib/media/image-description.ts`, own queue via `pnpm worker:description`); face identities come from the Python pipeline. There is no bounding-box object detector — "objects" means caption text.
+5. **Search** — descriptions + cities + person names are indexed into Typesense (`lib/search/search-index.ts`, `pnpm index:search`).
 6. **UI** — folder tree + day gallery + lightbox over these results (`app/_components/`).
 
 Anything that speeds up browsing or enrichment for large archives is in scope; anything requiring a one-time ingestion into an asset database is not.
 
 ## Commands
 
-- `yarn` is the package manager (Dockerfiles use `yarn install --frozen-lockfile`). `package-lock.json` is a stale npm leftover — don't run `npm install` or update it; yarn even prints a warning about it.
-- `yarn dev` starts and waits for Docker services `typesense`, `kvrocks`, and `redis`; `yarn build` / `yarn start` run the production build and server.
-- Verify changes with `yarn typecheck && yarn lint && yarn test && yarn build` (in that order; `lint` is `eslint .`).
-- `yarn test` runs the Node test suite in `test/`; integration tests require `redis-server` on PATH. CI runs the same checks.
+- `pnpm` is the package manager (pinned via `packageManager` in `package.json`; Dockerfiles use `pnpm install --frozen-lockfile` and `pnpm-workspace.yaml` stores `allowBuilds`).
+- `pnpm dev` starts and waits for Docker services `typesense`, `kvrocks`, and `redis`; `pnpm build` / `pnpm start` run the production build and server.
+- Verify changes with `pnpm typecheck && pnpm lint && pnpm test && pnpm build` (in that order; `lint` is `eslint .`).
+- `pnpm test` runs the Node test suite in `test/`; integration tests require `redis-server` on PATH. CI runs the same checks.
 - `scripts/*.ts` run through `tsx`, declared as a runtime dependency because worker Docker images install production dependencies only.
-- `yarn health-check` probes Kvrocks, Redis, Typesense, media mounts and every `config.json` section path; use it first when infra-dependent features look broken.
-- Formatting: Prettier with `useTabs: true`. There is no format script; run `yarn prettier --write <paths>`.
+- `pnpm health-check` probes Kvrocks, Redis, Typesense, media mounts and every `config.json` section path; use it first when infra-dependent features look broken.
+- Formatting: Prettier with `useTabs: true`. There is no format script; run `pnpm exec prettier --write <paths>`.
 
 ## Dependency traps
 
-- `typescript` is pinned to 6.x on purpose: `typescript-eslint` (via `eslint-config-next`) hard-errors on TS 7 and takes `yarn lint` down with it.
+- `typescript` is pinned to 6.x on purpose: `typescript-eslint` (via `eslint-config-next`) hard-errors on TS 7 and takes `pnpm lint` down with it.
 - `react-photo-gallery` is required by `app/_components/gallery-one-day.tsx` despite a commit claiming it was unused. `@jsdevtools/readdir-enhanced` is imported by `lib/media/files.ts` and must stay a direct dependency (it is only a transitive dep of `recursive-readdir`, so it is not reliably hoisted). Check imports before pruning `dependencies`.
 - `lib/config/config.ts` provides `getConfig()` to read the current `config.json` at request time; CLI scripts using its default export keep a startup snapshot. It resolves, in order: `lib/config/../../config.json`, `lib/config/../config.json`, `process.cwd()/config.json` (the last one is the Docker runtime). The Next Docker image includes the build-time file.
 - bullmq 6 removed `"paused"` from `JobType` but the Redis key still exists; `lib/system/queue-info.ts` casts deliberately. Keep the cast.
@@ -39,7 +39,7 @@ Anything that speeds up browsing or enrichment for large archives is in scope; a
 - API URLs are keyed by **section name**, e.g. `/api/dates/<section.name>/<folder>`; `getSectionById()` also accepts a numeric index for backwards compatibility.
 - `lib/config/config.ts` is the only place that should read `config.json`. It resolves `dockerPath` on Linux-in-Docker, `macPath` on macOS, else linux/win paths into `section.path`.
 - Use `joinSectionPath()` (posix join + Windows UNC remap) and `getFileDate()` (filename `YYYYMMDD` first, then mtime) from `lib/media/files.ts` instead of hand-rolling paths or dates.
-- Thumbnails and metadata are lazy and queue-backed: `/api/thumb` and `/api/meta` generate on first hit and enqueue BullMQ jobs; `yarn worker:media` and `yarn worker:description` drain them.
+- Thumbnails and metadata are lazy and queue-backed: `/api/thumb` and `/api/meta` generate on first hit and enqueue BullMQ jobs; `pnpm worker:media` and `pnpm worker:description` drain them.
 - `scripts/*.ts` must start with `import "../lib/system/load-env.ts";` — that loads `.env` then `.env.local` (overriding). Next loads env itself, so route/components code does not need it.
 - Python face-indexing is a separate pipeline: `uv sync`, then `uv run python scripts/index-faces.py --section <n> --people-file ./people.json`. It writes to Kvrocks; the app only reads `personNames`.
 - Docker services (`docker compose up -d typesense kvrocks redis media-worker description-worker search-indexer`): Kvrocks `:6666` for thumbnails/cache, Redis `:6379` for BullMQ, Typesense `:8108` for search. Media is mounted via `MEDIA_ROOT_HOST_PATH`.

@@ -63,7 +63,7 @@ services:
         - action: rebuild
           path: ./package.json
         - action: rebuild
-          path: ./yarn.lock
+          path: ./pnpm-lock.yaml
 
   typesense:
     image: typesense/typesense:29.0
@@ -198,7 +198,7 @@ services:
         source: ${MEDIA_ROOT_HOST_PATH:-/Volumes/photo}
         target: ${MEDIA_ROOT_CONTAINER_PATH:-/media/nas/photo}
         read_only: true
-    command: ["yarn", "index:visual"]
+    command: ["pnpm", "index:visual"]
 
   media-worker:
     build:
@@ -206,7 +206,7 @@ services:
       dockerfile: docker/worker/Dockerfile
     env_file:
       - .env
-    command: npm run worker:media
+    command: pnpm run worker:media
     depends_on:
       typesense:
         condition: service_healthy
@@ -257,7 +257,7 @@ services:
         - action: rebuild
           path: ./package.json
         - action: rebuild
-          path: ./yarn.lock
+          path: ./pnpm-lock.yaml
         - action: rebuild
           path: ./docker/worker/Dockerfile
 
@@ -323,7 +323,7 @@ services:
         - action: rebuild
           path: ./package.json
         - action: rebuild
-          path: ./yarn.lock
+          path: ./pnpm-lock.yaml
         - action: rebuild
           path: ./docker/description-worker/Dockerfile
         - action: rebuild
@@ -384,7 +384,7 @@ services:
         - action: rebuild
           path: ./package.json
         - action: rebuild
-          path: ./yarn.lock
+          path: ./pnpm-lock.yaml
         - action: rebuild
           path: ./docker/worker/Dockerfile
 
