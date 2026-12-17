@@ -26,6 +26,7 @@
 		"migrate:thumb-keys": "tsx scripts/migrate-thumb-keys.ts",
 		"migrate:metadata-v2": "tsx scripts/migrate-metadata-v2.ts",
 		"health-check": "tsx scripts/health-check.ts",
+		"download:siglip": "tsx scripts/download-siglip.ts",
 		"test:siglip": "tsx scripts/test-siglip.ts"
 	},
 	"dependencies": {
