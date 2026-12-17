@@ -242,8 +242,8 @@ docker compose up -d typesense kvrocks redis media-worker search-indexer
 ```
 
 The **Processes** footer shows scan activity, the search indexer, connected media
-and description workers, and bounded job logs. Open `/queues` for scan history,
-progress and logs. These are Redis-backed process logs, not Docker container logs;
+and description workers, and bounded job logs. Open `/queues/folder-scan` for scan history,
+progress and logs, and `/queues` for live queue/pipeline load. These are Redis-backed process logs, not Docker container logs;
 jobs started before upgrading and restarting the workers may have no logs.
 
 Use **Scan** beside a folder or the collection root to recursively discover and

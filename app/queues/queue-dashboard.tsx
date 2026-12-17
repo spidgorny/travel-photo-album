@@ -1,9 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import useSWR from "swr";
 import { fetcher } from "../../lib/api/http";
 import { AppHeader } from "../_components/app-header";
-import { ScanList } from "../_components/scan-list";
 import type {
 	QueueCounts,
 	QueueDurationHistogramBucket,
@@ -90,7 +90,21 @@ export function QueueDashboard({
 				/>
 				<PipelineFlow queue={queue} throughputByQueue={throughputByQueue} />
 				<SearchRebuildControl />
-				<ScanList />
+				<Link
+					href="/queues/folder-scan"
+					className="flex items-center justify-between gap-3 rounded-[1.5rem] border border-white/10 bg-slate-950/45 px-5 py-4 shadow-xl shadow-black/20 backdrop-blur transition hover:border-cyan-300/35 hover:bg-cyan-300/[0.04]"
+				>
+					<div>
+						<div className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-300/80">
+							Stage 1 · folder-scans
+						</div>
+						<div className="mt-1 text-base font-semibold text-white">Folder scans</div>
+						<p className="mt-0.5 text-sm text-slate-400">
+							Scan history, discovery progress, enqueued counts, and per-scan logs.
+						</p>
+					</div>
+					<span className="shrink-0 text-sm font-medium text-sky-300">Open →</span>
+				</Link>
 				<section className="min-w-0 rounded-[1.75rem] border border-white/10 bg-slate-950/45 p-4 shadow-xl shadow-black/20 backdrop-blur sm:p-5">
 					<div className="flex flex-col gap-4 border-b border-white/10 pb-4 lg:flex-row lg:items-end lg:justify-between">
 						<div>
