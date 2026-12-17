@@ -57,13 +57,16 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
 		if (rawQuery) params.set("q", rawQuery);
 		if (nextMode === "visual") params.set("mode", "visual");
 		if (nextPage > 1) params.set("page", String(nextPage));
-		return `/search?${params}`;
+		const queryString = params.toString();
+		return queryString ? `/search?${queryString}` : "/search";
 	};
 	const headerContext = searchError
 		? "Search unavailable"
 		: rawQuery
-		? `${resultCount} matching day${resultCount === 1 ? "" : "s"} on page ${page} for “${rawQuery}”`
-		: 		"Search every collection by description, city, or person";
+		? `${resultCount} matching day${resultCount === 1 ? "" : "s"} on page ${page} for “${rawQuery}” (${mode === "visual" ? "SigLIP 2 vectors" : "Image captions"})`
+		: mode === "visual"
+			? "Search indexed photos by visual similarity (SigLIP 2 vectors)"
+			: "Search every collection by image caption, city, or person";
 
 	return (
 		<div className="relative overflow-hidden">
@@ -77,11 +80,54 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
 					searchMode={mode}
 				/>
 				<section className="min-w-0 rounded-[1.75rem] border border-white/10 bg-slate-950/45 p-4 shadow-xl shadow-black/20 backdrop-blur sm:p-5">
-					<nav className="mb-4 flex gap-2 text-sm" aria-label="Search mode">
-						<a href={searchHref(1, "captions")} aria-current={mode === "captions" ? "page" : undefined} className={mode === "captions" ? "text-sky-200 font-semibold" : "text-slate-400"}>Captions, people and places</a>
-						<span aria-hidden="true" className="text-slate-500">|</span>
-						<a href={searchHref(1, "visual")} aria-current={mode === "visual" ? "page" : undefined} className={mode === "visual" ? "text-sky-200 font-semibold" : "text-slate-400"}>Visual similarity</a>
-					</nav>
+					<div className="mb-5 flex flex-col gap-3 border-b border-white/10 pb-4 sm:flex-row sm:items-center sm:justify-between">
+						<nav
+							className="inline-flex w-fit items-center gap-1 rounded-2xl border border-white/10 bg-slate-950/75 p-1"
+							aria-label="Search mode"
+						>
+							<a
+								href={searchHref(1, "visual")}
+								aria-current={mode === "visual" ? "page" : undefined}
+								className={[
+									"inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition",
+									mode === "visual"
+										? "border border-violet-300/40 bg-violet-400/20 text-violet-100 shadow-sm shadow-violet-500/20"
+										: "border border-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-100",
+								].join(" ")}
+							>
+								<span
+									className={[
+										"h-2 w-2 rounded-full",
+										mode === "visual" ? "bg-violet-300" : "bg-slate-600",
+									].join(" ")}
+								/>
+								SigLIP 2 visual vectors
+							</a>
+							<a
+								href={searchHref(1, "captions")}
+								aria-current={mode === "captions" ? "page" : undefined}
+								className={[
+									"inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition",
+									mode === "captions"
+										? "border border-sky-300/40 bg-sky-400/20 text-sky-100 shadow-sm shadow-sky-500/20"
+										: "border border-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-100",
+								].join(" ")}
+							>
+								<span
+									className={[
+										"h-2 w-2 rounded-full",
+										mode === "captions" ? "bg-sky-300" : "bg-slate-600",
+									].join(" ")}
+								/>
+								Image captions, people &amp; places
+							</a>
+						</nav>
+						<p className="text-xs text-slate-400">
+							{mode === "visual"
+								? "Active: Typesense kNN search over SigLIP 2 image embeddings"
+								: "Active: Typesense text search over captions, cities, and faces"}
+						</p>
+					</div>
 					{searchError ? (
 						<SearchEmptyState message={searchError} />
 					) : rawQuery ? (

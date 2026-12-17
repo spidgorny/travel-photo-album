@@ -134,7 +134,11 @@ export function AppHeader({
 										type="search"
 										name="q"
 										defaultValue={initialSearchQuery}
-										placeholder="Search descriptions or cities"
+										placeholder={
+											searchMode === "visual"
+												? "Describe what the photo looks like (SigLIP 2)"
+												: "Search descriptions or cities"
+										}
 										className="mt-2 w-full rounded-xl border border-white/10 bg-slate-900/90 px-3 py-2 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-sky-300/50"
 									/>
 								</label>
