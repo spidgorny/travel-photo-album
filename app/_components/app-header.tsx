@@ -62,6 +62,12 @@ export function AppHeader({
 								>
 									README
 								</Link>
+								<Link
+									href="/health"
+									className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs font-semibold uppercase tracking-[0.22em] text-slate-200 transition hover:border-emerald-300/35 hover:text-white"
+								>
+									Health
+								</Link>
 								<button
 									type="button"
 									onClick={() => setIsInfoOpen(true)}
