@@ -119,19 +119,21 @@ export function isDiskThumbPathEnabled() {
 	return process.env.ENABLE_DISK_THUMB_PATH?.trim() === "1";
 }
 
+export function withoutDiskThumbPath(section: ConfigSection): ConfigSection {
+	const rest = { ...section };
+	delete rest.thumbPath;
+	return rest;
+}
+
 export function resolveSection(section: RawConfigSection): ConfigSection {
 	const pathKey = getRuntimePathKey();
 	const resolvedPath = getPathCandidates(section, pathKey).find(
 		(candidate): candidate is string =>
 			typeof candidate === "string" && candidate.trim().length > 0,
 	);
-	const { thumbPath, ...rest } = section;
 
 	return {
-		...rest,
-		...(isDiskThumbPathEnabled() && typeof thumbPath === "string" && thumbPath.trim().length > 0
-			? { thumbPath: thumbPath.trim() }
-			: {}),
+		...section,
 		path: typeof resolvedPath === "string" ? resolvedPath.trim() : undefined,
 	};
 }
@@ -162,7 +164,10 @@ export function getConfig(): AppConfig {
 	assertUniqueSectionNames(rawSections);
 	const config: AppConfig = {
 		...rawConfig,
-		sections: rawSections.map((section) => resolveSection(section)),
+		sections: rawSections.map((section) => {
+			const resolved = resolveSection(section);
+			return isDiskThumbPathEnabled() ? resolved : withoutDiskThumbPath(resolved);
+		}),
 	};
 	cachedContent = content;
 	cachedConfig = config;
