@@ -57,7 +57,7 @@
   gather_facts: true
   vars:
     deploy_branch: main
-    deploy_path: "{{ ansible_env.HOME }}/dev/travel-photo-album"
+    deploy_path: "/home/{{ ansible_user }}/dev/travel-photo-album"
     repo_url: "https://github.com/spidgorny/travel-photo-album"
     deploy_reset: false
     health_url: "http://127.0.0.1:4567/api/health"
