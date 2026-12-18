@@ -356,6 +356,12 @@ pnpm worker:faces                                                             # 
 
 `pnpm queue:faces` skips files that already have face metadata in Kvrocks (unless `--force` is passed), so it is resumable. The queue worker persists face metadata in Kvrocks **before** updating the Typesense text entry's `person_names`, then retries Typesense projection updates without rerunning InsightFace. Full `pnpm index:search` rebuilds also merge face records. The standalone Python script remains available as a maintenance entry point; prefer the queue path for normal operation so Typesense stays synchronized immediately.
 
+Face jobs build a people directory and unknown-face clusters in Kvrocks (`FACE_CLUSTER_THRESHOLD`, default `0.45`). Open `/people` to browse known people and unknown face groups, click through to all photos for a person, and name/rename an identity. Face boxes are shown in the photo lightbox with links to each person. After changing models or upgrading from older face records, rebuild the directory from stored face embeddings without rerunning detection:
+
+```bash
+pnpm faces:rebuild-people
+```
+
 Face embeddings are stored only in local Kvrocks and are read back/logged without the raw embedding arrays. Keep the deployment LAN-only, back up/encrypt Kvrocks appropriately, and never expose service ports publicly. To clear and rebuild face metadata (after backing up Kvrocks):
 
 ```bash

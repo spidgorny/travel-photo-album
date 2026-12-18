@@ -59,6 +59,20 @@ export interface FilesResponse {
 	files?: FilesApiEntry[];
 }
 
+export interface UIFaceMatch {
+	faceId: string;
+	box: {
+		x: number;
+		y: number;
+		width: number;
+		height: number;
+	};
+	detectorScore?: number;
+	matchScore?: number;
+	personId?: string;
+	personName?: string;
+}
+
 export interface MetaResponse {
 	COMPUTED?: {
 		Width?: number;
@@ -78,6 +92,8 @@ export interface MetaResponse {
 	description?: string | null;
 	metaSearchKeys?: string[];
 	phash?: string;
+	faces?: UIFaceMatch[];
+	personNames?: string[];
 	storedMeta?: Record<string, unknown> | null;
 	[key: string]: unknown;
 }

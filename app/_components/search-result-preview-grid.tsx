@@ -1,11 +1,14 @@
 "use client";
 
 import { usePathname, useSearchParams } from "next/navigation";
+import useSWR from "swr";
+import { fetcher } from "../../lib/api/http";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { PhotoAiActions } from "./photo-ai-actions";
+import { FacesPanel } from "./faces-panel";
 import { PhotoLightbox, isVideoPhoto } from "./photo-lightbox";
-import type { GalleryPhoto } from "./ui-types";
+import type { GalleryPhoto, MetaResponse, UIFaceMatch } from "./ui-types";
 import {
 	PHOTO_QUERY_PARAM,
 	PHOTO_SECTION_QUERY_PARAM,
@@ -86,6 +89,16 @@ export function SearchResultPreviewGrid({
 			: null;
 
 	const currentPhoto = photos[currentIndex] ?? null;
+	const currentMetaUrl =
+		isOpen && currentPhoto
+			? buildApiPath("/api/meta", sectionName, currentPhoto.path)
+			: null;
+	const { data: currentMeta } = useSWR<MetaResponse>(currentMetaUrl, fetcher, {
+		revalidateOnFocus: false,
+	});
+	const currentFaces: UIFaceMatch[] = Array.isArray(currentMeta?.faces)
+		? currentMeta.faces
+		: [];
 	const viewerStateRef = useRef({
 		isOpen,
 		photoPath: currentPhoto?.path ?? null,
@@ -197,6 +210,22 @@ export function SearchResultPreviewGrid({
 				onClose={handleClose}
 				onPrevious={handlePrevious}
 				onNext={handleNext}
+				faces={currentFaces}
+				sidebar={
+					currentPhoto
+						? {
+								buttonLabel: "Faces",
+								title: "People in this photo",
+								content: (
+									<FacesPanel
+										faces={currentFaces}
+										sectionName={sectionName}
+										filePath={currentPhoto.path}
+									/>
+								),
+							}
+						: null
+				}
 				headerActions={
 					currentPhoto ? (
 						<PhotoAiActions

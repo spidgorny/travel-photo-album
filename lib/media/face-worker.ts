@@ -1,10 +1,8 @@
 import fs from "node:fs/promises";
 import invariant from "tiny-invariant";
 import { getConfig, type ConfigSection } from "../config/config.ts";
-import {
-	readStoredFaceDataForFile,
-	writeStoredFaceDataForFile,
-} from "./file-meta.ts";
+import { readStoredFaceDataForFile } from "./file-meta.ts";
+import { indexFaceMetadataForPeople } from "../faces/people-store.ts";
 import { hasHiddenPathSegment, joinContainedSectionPath } from "./files.ts";
 import {
 	getEnsureSectionThumbVariant,
@@ -197,9 +195,13 @@ async function analyzeFaceJob(payload: FaceJobData, deps: ProcessFaceJobDeps) {
 		imageBase64,
 		relativeParts: filePath,
 	});
-	await writeStoredFaceDataForFile(section, filePath, analyzed);
-	const faceCount = analyzed.faces?.length ?? 0;
-	const personNames = analyzed.personNames ?? [];
+	const indexed = await indexFaceMetadataForPeople({
+		section,
+		filePath,
+		faceMetadata: analyzed,
+	});
+	const faceCount = indexed.faces?.length ?? 0;
+	const personNames = indexed.personNames ?? [];
 	const search = await searchStatus();
 
 	logger.log("face_worker.analyzed", {
@@ -208,7 +210,7 @@ async function analyzeFaceJob(payload: FaceJobData, deps: ProcessFaceJobDeps) {
 		"face.count": faceCount,
 		"face.known_people": personNames.length,
 		"face.source_mode": sourceMode,
-		"face.model": analyzerModel(analyzed.model),
+		"face.model": analyzerModel(indexed.model),
 		"search.status": search,
 	});
 
@@ -218,7 +220,7 @@ async function analyzeFaceJob(payload: FaceJobData, deps: ProcessFaceJobDeps) {
 		skipped: false,
 		faces: faceCount,
 		personNames,
-		model: analyzed.model,
+		model: indexed.model,
 		search,
 	};
 }

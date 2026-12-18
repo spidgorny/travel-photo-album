@@ -66,3 +66,8 @@ export function getFaceSourceMode(): "original" | "thumbnail" {
 	const value = process.env.FACE_SOURCE_MODE?.trim().toLowerCase();
 	return value === "thumbnail" ? "thumbnail" : "original";
 }
+
+export function getFaceClusterThreshold() {
+	const parsed = Number(process.env.FACE_CLUSTER_THRESHOLD ?? 0.45);
+	return Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : 0.45;
+}

@@ -3,9 +3,11 @@
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type WheelEvent } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { PhashBitmap } from "./phash-bitmap";
-import type { GalleryPhoto, MetaResponse } from "./ui-types";
+import type { GalleryPhoto, MetaResponse, UIFaceMatch } from "./ui-types";
 import { ErrorState } from "./widget/loading";
+import { buildPersonHref } from "../../lib/faces/face-urls";
 
 interface LightboxSidebarProps {
 	buttonLabel: string;
@@ -23,6 +25,7 @@ interface PhotoLightboxProps {
 	headerActions?: ReactNode;
 	footer?: ReactNode;
 	sidebar?: LightboxSidebarProps | null;
+	faces?: UIFaceMatch[];
 }
 
 export function PhotoLightbox({
@@ -35,6 +38,7 @@ export function PhotoLightbox({
 	headerActions,
 	footer,
 	sidebar,
+	faces,
 }: PhotoLightboxProps) {
 	const currentPhoto = photos[currentIndex] ?? null;
 	const lastWheelNavigationAt = useRef(0);
@@ -157,7 +161,7 @@ export function PhotoLightbox({
 							Prev
 						</button>
 					) : null}
-					<FullscreenMedia key={currentPhoto.key} photo={currentPhoto} />
+					<FullscreenMedia key={currentPhoto.key} photo={currentPhoto} faces={faces} />
 					{currentIndex < photos.length - 1 ? (
 						<button
 							type="button"
@@ -502,31 +506,93 @@ function formatGps(gps: MetaResponse["GPS"]) {
 	return `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`;
 }
 
-function FullscreenMedia({ photo }: { photo: GalleryPhoto }) {
+function FullscreenMedia({
+	photo,
+	faces,
+}: {
+	photo: GalleryPhoto;
+	faces?: UIFaceMatch[];
+}) {
 	if (isVideoPhoto(photo)) {
 		return <FullscreenVideo photo={photo} />;
 	}
 
-	return <FullscreenImage photo={photo} />;
+	return <FullscreenImage photo={photo} faces={faces} />;
 }
 
-function FullscreenImage({ photo }: { photo: GalleryPhoto }) {
+function FullscreenImage({
+	photo,
+	faces,
+}: {
+	photo: GalleryPhoto;
+	faces?: UIFaceMatch[];
+}) {
 	const [previewLoaded, setPreviewLoaded] = useState(false);
 	const [shouldLoadOriginal, setShouldLoadOriginal] = useState(false);
 	const [originalStatus, setOriginalStatus] = useState<"loading" | "loaded" | "error">(
 		"loading",
 	);
+	const containerRef = useRef<HTMLDivElement>(null);
+	const naturalSizeRef = useRef<{ width: number; height: number } | null>(null);
+	const [contentRect, setContentRect] = useState<{
+		left: number;
+		top: number;
+		width: number;
+		height: number;
+	} | null>(null);
+
+	const updateContentRect = useCallback(() => {
+		const element = containerRef.current;
+		const natural = naturalSizeRef.current;
+		if (!element || !natural) return;
+		const containerWidth = element.clientWidth;
+		const containerHeight = element.clientHeight;
+		if (!containerWidth || !containerHeight) return;
+		const scale = Math.min(containerWidth / natural.width, containerHeight / natural.height);
+		const width = natural.width * scale;
+		const height = natural.height * scale;
+		setContentRect({
+			left: (containerWidth - width) / 2,
+			top: (containerHeight - height) / 2,
+			width,
+			height,
+		});
+	}, []);
 
 	useEffect(() => {
 		setPreviewLoaded(false);
 		setShouldLoadOriginal(false);
 		setOriginalStatus("loading");
+		naturalSizeRef.current = null;
+		setContentRect(null);
 	}, [photo.key, photo.source.regular]);
 
+	useEffect(() => {
+		const element = containerRef.current;
+		if (!element) return;
+		const observer = new ResizeObserver(updateContentRect);
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, [updateContentRect]);
+
+	const handleLoadedImage = useCallback(
+		(image: HTMLImageElement) => {
+			if (!image.naturalWidth || !image.naturalHeight) return;
+			naturalSizeRef.current = {
+				width: image.naturalWidth,
+				height: image.naturalHeight,
+			};
+			updateContentRect();
+		},
+		[updateContentRect],
+	);
+
 	const fallbackSrc = photo.source.thumbnail ?? photo.source.fullscreen;
+	const natural = naturalSizeRef.current;
 
 	return (
 		<div
+			ref={containerRef}
 			className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-2xl"
 			style={{ backgroundColor: photo.dominantColor ?? "#020617" }}
 		>
@@ -546,7 +612,8 @@ function FullscreenImage({ photo }: { photo: GalleryPhoto }) {
 			<Image
 				src={fallbackSrc}
 				alt={photo.title ?? photo.caption ?? ''}
-				onLoad={() => {
+				onLoad={(event) => {
+					handleLoadedImage(event.currentTarget);
 					setPreviewLoaded(true);
 					setShouldLoadOriginal(true);
 				}}
@@ -566,7 +633,10 @@ function FullscreenImage({ photo }: { photo: GalleryPhoto }) {
 				<Image
 					src={photo.source.regular}
 					alt={photo.title ?? photo.caption ?? ''}
-					onLoad={() => setOriginalStatus("loaded")}
+					onLoad={(event) => {
+						handleLoadedImage(event.currentTarget);
+						setOriginalStatus("loaded");
+					}}
 					onError={() => setOriginalStatus("error")}
 					className={[
 						"absolute inset-0 h-full w-full object-contain transition duration-300",
@@ -582,6 +652,57 @@ function FullscreenImage({ photo }: { photo: GalleryPhoto }) {
 					className="pointer-events-none absolute inset-0 animate-pulse"
 					style={{ backgroundColor: photo.dominantColor ?? "#020617", opacity: 0.9 }}
 				/>
+			) : null}
+			{faces?.length && contentRect && natural ? (
+				<div
+					className="pointer-events-none absolute z-10"
+					style={{
+						left: contentRect.left,
+						top: contentRect.top,
+						width: contentRect.width,
+						height: contentRect.height,
+					}}
+				>
+					{faces.map((face) => {
+						const left = Math.max(0, (face.box.x / natural.width) * 100);
+						const top = Math.max(0, (face.box.y / natural.height) * 100);
+						const width = Math.max(0.5, (face.box.width / natural.width) * 100);
+						const height = Math.max(0.5, (face.box.height / natural.height) * 100);
+						const label = face.personName?.trim() || "Unknown";
+						const className =
+							"pointer-events-auto absolute rounded-md border-2 border-emerald-300/90 bg-emerald-300/10 shadow-[0_0_0_1px_rgba(2,6,23,0.7)] transition hover:bg-emerald-300/25";
+						const style = {
+							left: `${left}%`,
+							top: `${top}%`,
+							width: `${width}%`,
+							height: `${height}%`,
+						};
+						return face.personId ? (
+							<Link
+								key={face.faceId}
+								href={buildPersonHref(face.personId)}
+								className={className}
+								style={style}
+								title={label}
+							>
+								<span className="absolute -top-6 left-0 max-w-48 truncate rounded-md bg-slate-950/90 px-1.5 py-0.5 text-[11px] font-medium text-emerald-100">
+									{label}
+								</span>
+							</Link>
+						) : (
+							<div
+								key={face.faceId}
+								className={className}
+								style={style}
+								title={label}
+							>
+								<span className="absolute -top-6 left-0 max-w-48 truncate rounded-md bg-slate-950/90 px-1.5 py-0.5 text-[11px] font-medium text-emerald-100">
+									{label}
+								</span>
+							</div>
+						);
+					})}
+				</div>
 			) : null}
 		</div>
 	);

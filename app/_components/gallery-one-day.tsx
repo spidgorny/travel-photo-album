@@ -10,6 +10,7 @@ import { PhashBitmap } from "./phash-bitmap";
 import { PhotoAiActions } from "./photo-ai-actions";
 import type { FilenameGroup } from "./filename-navigation";
 import { MetadataSidebar, PhotoLightbox, isVideoPhoto } from "./photo-lightbox";
+import { FacesPanel } from "./faces-panel";
 import type { FilesResponse, GalleryPhoto, MetaResponse } from "./ui-types";
 import {
 	PHOTO_DAY_QUERY_PARAM,
@@ -300,6 +301,11 @@ export function GalleryOneDay({
 		currentMeta?.storedMeta && typeof currentMeta.storedMeta === "object"
 			? currentMeta.storedMeta
 			: null;
+	const currentFaces = Array.isArray(currentMeta?.faces)
+		? currentMeta.faces
+		: Array.isArray((currentStoredMeta as Record<string, unknown> | null)?.faces)
+			? ((currentStoredMeta as Record<string, unknown>).faces as import("./ui-types").UIFaceMatch[])
+			: [];
 
 	useEffect(() => {
 		if (!currentPhoto || currentMetaDescription === currentPhoto.description) {
@@ -408,23 +414,31 @@ export function GalleryOneDay({
 						/>
 					) : null
 				}
+				faces={currentFaces}
 				sidebar={
 					currentPhoto
 						? {
-								buttonLabel: "EXIF",
+								buttonLabel: "Info",
 								title: currentPhoto.caption
 									? `${currentPhoto.caption} metadata`
 									: "Stored metadata",
 								content: (
-									<MetadataSidebar
-										metadata={currentStoredMeta}
-										meta={currentMeta}
-										photo={currentPhoto}
-										isLoading={Boolean(currentMetaUrl) && !currentMeta && !currentMetaError}
-										error={currentMetaError}
-										errorMessage={getErrorMessage(currentMetaError)}
-										onRetry={currentMetaUrl ? () => mutateCurrentMeta() : undefined}
-									/>
+									<div className="space-y-4">
+										<FacesPanel
+											faces={currentFaces}
+											sectionName={sectionName}
+											filePath={currentPhoto.path}
+										/>
+										<MetadataSidebar
+											metadata={currentStoredMeta}
+											meta={currentMeta}
+											photo={currentPhoto}
+											isLoading={Boolean(currentMetaUrl) && !currentMeta && !currentMetaError}
+											error={currentMetaError}
+											errorMessage={getErrorMessage(currentMetaError)}
+											onRetry={currentMetaUrl ? () => mutateCurrentMeta() : undefined}
+										/>
+									</div>
 								),
 							}
 						: null
@@ -486,6 +500,11 @@ export function DirectPhotoLightbox({
 		currentMeta?.storedMeta && typeof currentMeta.storedMeta === "object"
 			? currentMeta.storedMeta
 			: null;
+	const currentFaces = Array.isArray(currentMeta?.faces)
+		? currentMeta.faces
+		: Array.isArray((currentStoredMeta as Record<string, unknown> | null)?.faces)
+			? ((currentStoredMeta as Record<string, unknown>).faces as import("./ui-types").UIFaceMatch[])
+			: [];
 
 	useEffect(() => {
 		setOverride({});
@@ -535,19 +554,27 @@ export function DirectPhotoLightbox({
 					}}
 				/>
 			}
+			faces={currentFaces}
 			sidebar={{
-				buttonLabel: "EXIF",
+				buttonLabel: "Info",
 				title: currentPhoto.caption ? `${currentPhoto.caption} metadata` : "Stored metadata",
 				content: (
-					<MetadataSidebar
-						metadata={currentStoredMeta}
-						meta={currentMeta}
-						photo={currentPhoto}
-						isLoading={Boolean(currentMetaUrl) && !currentMeta && !currentMetaError}
-						error={currentMetaError}
-						errorMessage={getErrorMessage(currentMetaError)}
-						onRetry={currentMetaUrl ? () => mutateCurrentMeta() : undefined}
-					/>
+					<div className="space-y-4">
+						<FacesPanel
+							faces={currentFaces}
+							sectionName={sectionName}
+							filePath={currentPhoto.path}
+						/>
+						<MetadataSidebar
+							metadata={currentStoredMeta}
+							meta={currentMeta}
+							photo={currentPhoto}
+							isLoading={Boolean(currentMetaUrl) && !currentMeta && !currentMetaError}
+							error={currentMetaError}
+							errorMessage={getErrorMessage(currentMetaError)}
+							onRetry={currentMetaUrl ? () => mutateCurrentMeta() : undefined}
+						/>
+					</div>
 				),
 			}}
 			footer={

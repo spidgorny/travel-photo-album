@@ -16,6 +16,7 @@ import {
 	setFaceKvClientProvider,
 } from "../lib/media/file-meta.ts";
 import { searchIndexedLibrary } from "../lib/search/search-index.ts";
+import { setPeopleStoreClientProvider } from "../lib/faces/people-store.ts";
 import type { StoredFaceMetadata } from "../lib/media/files-types.ts";
 
 function createFaceKvFake() {
@@ -39,6 +40,19 @@ function createFaceKvFake() {
 			values.delete(key);
 			return 1;
 		},
+		async mGet(keys: string[]) {
+			return keys.map((key) => values.get(key) ?? null);
+		},
+		async sRem(key: string, member: string) {
+			sets.get(key)?.delete(member);
+			return 1;
+		},
+		async sMembers(key: string) {
+			return [...(sets.get(key) ?? [])];
+		},
+		async sCard(key: string) {
+			return sets.get(key)?.size ?? 0;
+		},
 	};
 	return { client, values, sets };
 }
@@ -48,17 +62,25 @@ function createFaceAnalysis(names: string[]): StoredFaceMetadata {
 		model: "buffalo_l",
 		analyzedAt: "2026-12-17T10:00:00Z",
 		personNames: names,
-		faces: [
-			{
-				faceId: "face-1",
-				box: { x: 1, y: 2, width: 3, height: 4 },
-				detectorScore: 0.99,
-				embedding: [0.125, 0.25, 0.5],
-				personId: names[0]?.toLowerCase(),
-				personName: names[0],
-				matchScore: names.length ? 0.9 : undefined,
-			},
-		],
+		faces:
+			names.length > 0
+				? names.map((name, index) => ({
+						faceId: `face-${index + 1}`,
+						box: { x: 1 + index * 4, y: 2, width: 3, height: 4 },
+						detectorScore: 0.99,
+						embedding: [0.125, 0.25, 0.5],
+						personId: name.toLowerCase(),
+						personName: name,
+						matchScore: 0.9,
+					}))
+				: [
+						{
+							faceId: "face-1",
+							box: { x: 1, y: 2, width: 3, height: 4 },
+							detectorScore: 0.99,
+							embedding: [0.125, 0.25, 0.5],
+						},
+					],
 	};
 }
 
@@ -247,8 +269,10 @@ test("face analysis stores Kvrocks metadata first, hides embeddings on read, and
 	const originalEnv = { ...process.env };
 	const kv = createFaceKvFake();
 	setFaceKvClientProvider(async () => kv.client as never);
+	setPeopleStoreClientProvider(async () => kv.client as never);
 	t.after(async () => {
 		setFaceKvClientProvider(null);
+		setPeopleStoreClientProvider((await import("../lib/media/thumb-store.ts")).getThumbKvClient);
 		process.env = originalEnv;
 		typesenseServer.closeAllConnections();
 		await new Promise<void>((resolve) =>
@@ -280,7 +304,7 @@ test("face analysis stores Kvrocks metadata first, hides embeddings on read, and
 		{ analyzer },
 	);
 	assert.equal(result.skipped, false);
-	assert.equal(result.faces, 1);
+	assert.equal(result.faces, 2);
 	assert.deepEqual(result.personNames, ["Alice", "Bob"]);
 	assert.equal(analyzer.calls, 1);
 	assert.equal(result.search, "updated");
@@ -355,6 +379,7 @@ test("face analysis stores Kvrocks metadata first, hides embeddings on read, and
 test("a Typesense failure keeps Kvrocks face metadata and retries reuse it without re-running the model", async (t) => {
 	const kv = createFaceKvFake();
 	setFaceKvClientProvider(async () => kv.client as never);
+	setPeopleStoreClientProvider(async () => kv.client as never);
 	t.after(() => setFaceKvClientProvider(null));
 
 	const root = await mkdtemp(path.join(os.tmpdir(), "face-worker-retry-"));

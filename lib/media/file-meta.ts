@@ -195,6 +195,23 @@ export async function readStoredFaceDataForFile(
 	section: ConfigSection,
 	filePath: string[],
 ): Promise<StoredFaceMetadata | null> {
+	// Embeddings stay in Kvrocks; callers/APIs only see boxes and names.
+	return readStoredFaceData(section, filePath, { includeEmbeddings: false });
+}
+
+/** Internal helper for clustering/rematching; never expose results through APIs. */
+export async function readStoredFaceDataForFileRaw(
+	section: ConfigSection,
+	filePath: string[],
+): Promise<StoredFaceMetadata | null> {
+	return readStoredFaceData(section, filePath, { includeEmbeddings: true });
+}
+
+async function readStoredFaceData(
+	section: ConfigSection,
+	filePath: string[],
+	options: { includeEmbeddings: boolean },
+): Promise<StoredFaceMetadata | null> {
 	const client = await getFaceKvClient();
 	if (!client) {
 		return null;
@@ -205,10 +222,7 @@ export async function readStoredFaceDataForFile(
 		if (typeof raw !== "string" || raw.length === 0) {
 			continue;
 		}
-		// Embeddings stay in Kvrocks; callers/APIs only see boxes and names.
-		return normalizeStoredFaceMetadata(JSON.parse(raw) as unknown, {
-			includeEmbeddings: false,
-		});
+		return normalizeStoredFaceMetadata(JSON.parse(raw) as unknown, options);
 	}
 
 	return null;

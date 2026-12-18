@@ -1,0 +1,703 @@
+import crypto from "node:crypto";
+import path from "node:path";
+import { getConfig, type ConfigSection } from "../config/config.ts";
+import {
+	getFaceClusterThreshold,
+	getFaceModelName,
+} from "../media/face-jobs.ts";
+import {
+	readStoredFaceDataForFile,
+	readStoredFaceDataForFileRaw,
+	readStoredMetaForFile,
+	writeStoredFaceDataForFile,
+} from "../media/file-meta.ts";
+import type {
+	StoredDirectoryMetaEntry,
+	StoredFaceMatch,
+	StoredFaceMetadata,
+} from "../media/files-types.ts";
+import { formatDayKey, getFileDate } from "../media/files.ts";
+import { getThumbKvClient, thumbKvPrefix } from "../media/thumb-store.ts";
+import { syncSearchEntryFromStoredFile, type SearchResultGroup, type SearchSection } from "../search/search-index.ts";
+import { buildFaceCropPath } from "./face-urls.ts";
+
+const UNKNOWN_PREFIX = "face-cluster-";
+const PEOPLE_NAMESPACE = `${thumbKvPrefix}:people:v1`;
+
+export interface PersonCover {
+	sectionName: string;
+	filePath: string;
+	faceId: string;
+}
+
+export interface StoredPersonRecord {
+	id: string;
+	name: string;
+	known: boolean;
+	model?: string;
+	/** Sensitive biometric centroid; never returned from public API helpers. */
+	centroid?: number[];
+	aliases: string[];
+	cover?: PersonCover;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface PersonSummary {
+	id: string;
+	name: string;
+	displayName: string;
+	known: boolean;
+	photoCount: number;
+	coverUrl: string | null;
+	aliases: string[];
+	updatedAt: string;
+}
+
+export interface PersonPhotoGroup extends SearchResultGroup {
+	matchingFiles: string[];
+}
+
+interface ClusterEntry {
+	centroid: number[];
+	count: number;
+	updatedAt: string;
+}
+
+type ClusterIndex = Record<string, ClusterEntry>;
+
+interface PhotoMember {
+	sectionName: string;
+	filePath: string;
+}
+
+let clientProvider: typeof getThumbKvClient = getThumbKvClient;
+let clusterCache: { model: string; map: ClusterIndex } | null = null;
+
+export function setPeopleStoreClientProvider(provider: typeof getThumbKvClient) {
+	clientProvider = provider;
+	clusterCache = null;
+}
+
+export function resetPeopleMemoryCache() {
+	clusterCache = null;
+}
+
+async function getPeopleClient() {
+	const client = await clientProvider();
+	if (!client) {
+		throw new Error("Kvrocks is required for people storage");
+	}
+	return client as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+}
+
+function recordKey(id: string) {
+	return `${PEOPLE_NAMESPACE}:record:${id}`;
+}
+
+function photosKey(id: string) {
+	return `${PEOPLE_NAMESPACE}:photos:${id}`;
+}
+
+function clusterKey(model: string) {
+	const hash = crypto.createHash("sha1").update(model).digest("hex");
+	return `${PEOPLE_NAMESPACE}:clusters:${hash}`;
+}
+
+const indexKey = `${PEOPLE_NAMESPACE}:index`;
+
+function sha1(value: string) {
+	return crypto.createHash("sha1").update(value).digest("hex");
+}
+
+function normalizeEmbedding(value: unknown): number[] | null {
+	if (!Array.isArray(value)) return null;
+	const normalized = value.filter(
+		(entry): entry is number => typeof entry === "number" && Number.isFinite(entry),
+	);
+	if (normalized.length === 0) return null;
+	const norm = Math.sqrt(normalized.reduce((sum, entry) => sum + entry * entry, 0));
+	if (!norm) return null;
+	return normalized.map((entry) => entry / norm);
+}
+
+function cosineSimilarity(left: number[], right: number[]) {
+	if (!left.length || left.length !== right.length) return -1;
+	let sum = 0;
+	for (let index = 0; index < left.length; index += 1) {
+		sum += left[index] * right[index];
+	}
+	return sum;
+}
+
+function parsePersonRecord(raw: string | null, fallbackId?: string): StoredPersonRecord | null {
+	if (!raw) return null;
+	try {
+		const parsed = JSON.parse(raw) as Partial<StoredPersonRecord>;
+		const id = typeof parsed.id === "string" && parsed.id ? parsed.id : fallbackId;
+		if (!id) return null;
+		const centroid = normalizeEmbedding(parsed.centroid) ?? undefined;
+		const cover =
+			parsed.cover &&
+			typeof parsed.cover === "object" &&
+			typeof parsed.cover.sectionName === "string" &&
+			typeof parsed.cover.filePath === "string" &&
+			typeof parsed.cover.faceId === "string"
+				? {
+						sectionName: parsed.cover.sectionName,
+						filePath: parsed.cover.filePath,
+						faceId: parsed.cover.faceId,
+					}
+				: undefined;
+		return {
+			id,
+			name: typeof parsed.name === "string" ? parsed.name : "",
+			known: parsed.known === true,
+			model: typeof parsed.model === "string" && parsed.model ? parsed.model : undefined,
+			centroid,
+			aliases: Array.isArray(parsed.aliases)
+				? parsed.aliases.filter((entry): entry is string => typeof entry === "string")
+				: [],
+			cover,
+			createdAt: typeof parsed.createdAt === "string" ? parsed.createdAt : "",
+			updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : "",
+		};
+	} catch {
+		return null;
+	}
+}
+
+export async function readPersonRecord(id: string): Promise<StoredPersonRecord | null> {
+	const client = await getPeopleClient();
+	const raw = await client.get(recordKey(id));
+	return parsePersonRecord(typeof raw === "string" ? raw : null, id);
+}
+
+export async function listPersonRecords(): Promise<StoredPersonRecord[]> {
+	const client = await getPeopleClient();
+	const ids = ((await client.sMembers(indexKey)) as string[]) ?? [];
+	if (!ids.length) return [];
+	const values = (await client.mGet(ids.map(recordKey))) as Array<string | null>;
+	return values
+		.map((raw, index) => parsePersonRecord(raw, ids[index]))
+		.filter((record): record is StoredPersonRecord => Boolean(record));
+}
+
+async function writePersonRecord(record: StoredPersonRecord) {
+	const client = await getPeopleClient();
+	await client.set(recordKey(record.id), JSON.stringify(record));
+	await client.sAdd(indexKey, record.id);
+}
+
+async function deletePersonRecord(id: string) {
+	const client = await getPeopleClient();
+	await client.del(recordKey(id));
+	await client.sRem(indexKey, id);
+	await client.del(photosKey(id));
+}
+
+async function loadClusterIndex(model: string): Promise<ClusterIndex> {
+	if (clusterCache?.model === model) return clusterCache.map;
+	const client = await getPeopleClient();
+	const raw = await client.get(clusterKey(model));
+	let map: ClusterIndex = {};
+	if (typeof raw === "string" && raw) {
+		try {
+			const parsed = JSON.parse(raw) as Record<string, Partial<ClusterEntry>>;
+			for (const [id, entry] of Object.entries(parsed)) {
+				const centroid = normalizeEmbedding(entry?.centroid);
+				if (!centroid) continue;
+				map[id] = {
+					centroid,
+					count: typeof entry.count === "number" ? entry.count : 1,
+					updatedAt: typeof entry.updatedAt === "string" ? entry.updatedAt : "",
+				};
+			}
+		} catch {
+			map = {};
+		}
+	}
+	clusterCache = { model, map };
+	return map;
+}
+
+export async function flushPeopleClusterIndex() {
+	if (!clusterCache) return;
+	const client = await getPeopleClient();
+	await client.set(clusterKey(clusterCache.model), JSON.stringify(clusterCache.map));
+}
+
+async function removeClusterEntry(id: string, model?: string) {
+	const effectiveModel = model || getFaceModelName();
+	const client = await getPeopleClient();
+	const raw = await client.get(clusterKey(effectiveModel));
+	if (typeof raw !== "string" || !raw) return;
+	try {
+		const parsed = JSON.parse(raw) as Record<string, unknown>;
+		if (!(id in parsed)) return;
+		delete parsed[id];
+		await client.set(clusterKey(effectiveModel), JSON.stringify(parsed));
+		if (clusterCache?.model === effectiveModel) {
+			delete clusterCache.map[id];
+		}
+	} catch {}
+}
+
+function encodePhotoMember(sectionName: string, filePath: string) {
+	return JSON.stringify({ sectionName, filePath });
+}
+
+function parsePhotoMember(raw: string): PhotoMember | null {
+	try {
+		const parsed = JSON.parse(raw) as Partial<PhotoMember>;
+		if (typeof parsed.sectionName === "string" && typeof parsed.filePath === "string") {
+			return { sectionName: parsed.sectionName, filePath: parsed.filePath };
+		}
+	} catch {}
+	return null;
+}
+
+export async function getPersonPhotoMembers(personId: string): Promise<PhotoMember[]> {
+	const client = await getPeopleClient();
+	const members = ((await client.sMembers(photosKey(personId))) as string[]) ?? [];
+	return members
+		.map((member) => parsePhotoMember(member))
+		.filter((member): member is PhotoMember => Boolean(member));
+}
+
+function selectCover(record: StoredPersonRecord, sectionName: string, filePath: string, face: StoredFaceMatch) {
+	if (record.cover) return record.cover;
+	return { sectionName, filePath, faceId: face.faceId };
+}
+
+export interface IndexFaceMetadataOptions {
+	flushClusters?: boolean;
+}
+
+/**
+ * Assigns unknown faces to clusters, persists face metadata to Kvrocks, and
+ * maintains the person registry index. Returns the updated face metadata.
+ */
+export async function indexFaceMetadataForPeople({
+	section,
+	filePath,
+	faceMetadata,
+	options = {},
+}: {
+	section: ConfigSection;
+	filePath: string[];
+	faceMetadata: StoredFaceMetadata;
+	options?: IndexFaceMetadataOptions;
+}): Promise<StoredFaceMetadata> {
+	const relativePath = filePath.join("/");
+	const model = faceMetadata.model?.trim() || getFaceModelName();
+	const threshold = getFaceClusterThreshold();
+	const previous = await readStoredFaceDataForFile(section, filePath);
+	const faces = (faceMetadata.faces ?? []).map((face) => ({ ...face }));
+	const now = new Date().toISOString();
+	const newPersonIds = new Set<string>();
+	const records = new Map<string, StoredPersonRecord>();
+	let clusterMap: ClusterIndex | null = null;
+
+	async function getRecord(id: string) {
+		if (records.has(id)) return records.get(id)!;
+		const existing = await readPersonRecord(id);
+		if (existing) {
+			records.set(id, existing);
+			return existing;
+		}
+		const created: StoredPersonRecord = {
+			id,
+			name: "",
+			known: false,
+			model,
+			aliases: [],
+			createdAt: now,
+			updatedAt: now,
+		};
+		records.set(id, created);
+		return created;
+	}
+
+	for (const face of faces) {
+		const personId = typeof face.personId === "string" ? face.personId.trim() : "";
+		const isUnknownAssignment = !personId || personId.startsWith(UNKNOWN_PREFIX);
+		if (!isUnknownAssignment) {
+			const record = await getRecord(personId);
+			if (!record.known) {
+				record.known = true;
+				record.updatedAt = now;
+			}
+			if (!record.name && typeof face.personName === "string" && face.personName.trim()) {
+				record.name = face.personName.trim();
+				record.updatedAt = now;
+			}
+			if (record.name) {
+				face.personName = record.name;
+			}
+			if (!record.cover) {
+				record.cover = selectCover(record, section.name, relativePath, face);
+				record.updatedAt = now;
+			}
+			newPersonIds.add(personId);
+			continue;
+		}
+
+		const embedding = normalizeEmbedding(face.embedding);
+		let assignedId = "";
+		if (embedding) {
+			clusterMap ??= await loadClusterIndex(model);
+			let bestId = "";
+			let bestScore = -1;
+			for (const [clusterId, entry] of Object.entries(clusterMap)) {
+				const score = cosineSimilarity(embedding, entry.centroid);
+				if (score > bestScore) {
+					bestScore = score;
+					bestId = clusterId;
+				}
+			}
+			if (bestId && bestScore >= threshold) {
+				assignedId = bestId;
+				const entry = clusterMap[bestId];
+				const total = entry.count + 1;
+				entry.centroid = entry.centroid.map(
+					(value, index) => (value * entry.count + embedding[index]) / total,
+				);
+				entry.count = total;
+				entry.updatedAt = now;
+			} else {
+				assignedId = `${UNKNOWN_PREFIX}${sha1(`${model}:${face.faceId}`).slice(0, 12)}`;
+				clusterMap[assignedId] = { centroid: embedding, count: 1, updatedAt: now };
+			}
+		} else {
+			assignedId = `${UNKNOWN_PREFIX}${sha1(`${model}:${face.faceId}`).slice(0, 12)}`;
+		}
+
+		const record = await getRecord(assignedId);
+		record.known = false;
+		record.model = model;
+		if (clusterMap?.[assignedId]) {
+			record.centroid = clusterMap[assignedId].centroid;
+		}
+		if (!record.cover) {
+			record.cover = selectCover(record, section.name, relativePath, face);
+		}
+		record.updatedAt = now;
+		face.personId = assignedId;
+		delete face.personName;
+		delete face.matchScore;
+		newPersonIds.add(assignedId);
+	}
+
+	faceMetadata.faces = faces;
+	faceMetadata.personNames = [
+		...new Set(
+			faces
+				.map((face) => face.personName)
+				.filter((name): name is string => typeof name === "string" && name.trim().length > 0)
+				.map((name) => name.trim()),
+		),
+	].sort();
+
+	await writeStoredFaceDataForFile(section, filePath, faceMetadata);
+
+	const client = await getPeopleClient();
+	const previousIds = new Set(
+		(previous?.faces ?? [])
+			.map((face) => face.personId)
+			.filter((id): id is string => typeof id === "string" && id.length > 0),
+	);
+	const member = encodePhotoMember(section.name, relativePath);
+	for (const oldId of previousIds) {
+		if (!newPersonIds.has(oldId)) {
+			await client.sRem(photosKey(oldId), member);
+		}
+	}
+	for (const personId of newPersonIds) {
+		const record = records.get(personId);
+		if (record) {
+			await writePersonRecord(record);
+		}
+		await client.sAdd(photosKey(personId), member);
+	}
+	if (clusterMap && options.flushClusters !== false) {
+		await flushPeopleClusterIndex();
+	}
+	return faceMetadata;
+}
+
+function parseMemberPath(member: PhotoMember) {
+	return member.filePath.split("/").filter(Boolean);
+}
+
+function getConfiguredSections() {
+	return getConfig().sections.map((section, index) => ({
+		...section,
+		id: index,
+	}));
+}
+
+async function sectionRecordToSearchSection(section: ConfigSection & { id: number }) {
+	return {
+		...section,
+		id: section.id,
+		name: section.name,
+	} satisfies SearchSection;
+}
+
+async function syncPhotoSearchEntry(
+	section: ConfigSection & { id: number },
+	filePath: string[],
+) {
+	try {
+		await syncSearchEntryFromStoredFile(
+			await sectionRecordToSearchSection(section),
+			filePath,
+		);
+	} catch (error) {
+		console.warn("people.search_update", {
+			"people.result": "failed",
+			"section.name": section.name,
+			"media.file_path": filePath.join("/"),
+			"error.message": error instanceof Error ? error.message : String(error),
+		});
+	}
+}
+
+export async function renamePerson(personId: string, name: string): Promise<PersonSummary> {
+	const trimmed = name.trim();
+	if (!trimmed) throw new Error("Person name must not be empty");
+	const record = await readPersonRecord(personId);
+	if (!record) throw new Error(`Person not found: ${personId}`);
+	const previousName = record.name;
+	record.name = trimmed;
+	record.known = true;
+	record.updatedAt = new Date().toISOString();
+	if (previousName && previousName !== trimmed && !record.aliases.includes(previousName)) {
+		record.aliases.push(previousName);
+	}
+	await writePersonRecord(record);
+	await removeClusterEntry(record.id, record.model);
+
+	const sections = getConfiguredSections();
+	const sectionsByName = new Map(sections.map((section) => [section.name, section]));
+	const members = await getPersonPhotoMembers(personId);
+	for (const member of members) {
+		const section = sectionsByName.get(member.sectionName);
+		if (!section) continue;
+		const filePath = parseMemberPath(member);
+		const faceMeta = await readStoredFaceDataForFileRaw(section, filePath);
+		if (!faceMeta?.faces?.length) continue;
+		let changed = false;
+		const faces = faceMeta.faces.map((face) => {
+			if (face.personId !== personId) return face;
+			changed = true;
+			return { ...face, personName: trimmed };
+		});
+		if (!changed) continue;
+		faceMeta.faces = faces;
+		faceMeta.personNames = [
+			...new Set(
+				faces
+					.map((face) => face.personName)
+					.filter((value): value is string => typeof value === "string" && value.trim().length > 0),
+			),
+		].sort();
+		await writeStoredFaceDataForFile(section, filePath, faceMeta);
+		await syncPhotoSearchEntry(section, filePath);
+	}
+	return (await getPersonSummary(personId))!;
+}
+
+export async function mergePeople(targetId: string, sourceId: string): Promise<PersonSummary> {
+	if (targetId === sourceId) throw new Error("Cannot merge a person into itself");
+	const [target, source] = await Promise.all([
+		readPersonRecord(targetId),
+		readPersonRecord(sourceId),
+	]);
+	if (!target) throw new Error(`Person not found: ${targetId}`);
+	if (!source) throw new Error(`Person not found: ${sourceId}`);
+	const targetName = target.name || source.name;
+	const now = new Date().toISOString();
+	const sections = getConfiguredSections();
+	const sectionsByName = new Map(sections.map((section) => [section.name, section]));
+	const client = await getPeopleClient();
+	const sourceMembers = await getPersonPhotoMembers(sourceId);
+	for (const member of sourceMembers) {
+		const memberKey = encodePhotoMember(member.sectionName, member.filePath);
+		const section = sectionsByName.get(member.sectionName);
+		await client.sAdd(photosKey(targetId), memberKey);
+		if (!section) continue;
+		const filePath = parseMemberPath(member);
+		const faceMeta = await readStoredFaceDataForFileRaw(section, filePath);
+		if (!faceMeta?.faces?.length) continue;
+		let changed = false;
+		const faces = faceMeta.faces.map((face) => {
+			if (face.personId !== sourceId) return face;
+			changed = true;
+			return {
+				...face,
+				personId: targetId,
+				...(targetName ? { personName: targetName } : { personName: undefined }),
+			};
+		});
+		if (!changed) continue;
+		faceMeta.faces = faces;
+		faceMeta.personNames = [
+			...new Set(
+				faces
+					.map((face) => face.personName)
+					.filter((value): value is string => typeof value === "string" && value.trim().length > 0),
+			),
+		].sort();
+		await writeStoredFaceDataForFile(section, filePath, faceMeta);
+		await syncPhotoSearchEntry(section, filePath);
+	}
+
+	target.name = targetName || target.name;
+	target.known = target.known || source.known || Boolean(target.name);
+	if (source.name && source.name !== target.name && !target.aliases.includes(source.name)) {
+		target.aliases.push(source.name);
+	}
+	target.cover = target.cover ?? source.cover;
+	target.updatedAt = now;
+	await writePersonRecord(target);
+	await deletePersonRecord(sourceId);
+	await removeClusterEntry(sourceId, source.model);
+	return (await getPersonSummary(targetId))!;
+}
+
+export async function getPersonSummary(personId: string): Promise<PersonSummary | null> {
+	const record = await readPersonRecord(personId);
+	if (!record) return null;
+	const client = await getPeopleClient();
+	const photoCount = Number(await client.sCard(photosKey(personId))) || 0;
+	return toPersonSummary(record, photoCount);
+}
+
+function toPersonSummary(record: StoredPersonRecord, photoCount: number): PersonSummary {
+	const displayName = record.name.trim()
+		? record.name.trim()
+		: record.known
+			? record.id
+			: "Unknown person";
+	return {
+		id: record.id,
+		name: record.name,
+		displayName,
+		known: record.known,
+		photoCount,
+		coverUrl: record.cover
+			? buildFaceCropPath(
+					record.cover.sectionName,
+					record.cover.filePath,
+					record.cover.faceId,
+					192,
+				)
+			: null,
+		aliases: record.aliases,
+		updatedAt: record.updatedAt,
+	};
+}
+
+export async function listPeopleSummaries(): Promise<PersonSummary[]> {
+	const records = await listPersonRecords();
+	const client = await getPeopleClient();
+	const counts = await Promise.all(
+		records.map(async (record) => Number(await client.sCard(photosKey(record.id))) || 0),
+	);
+	return records
+		.map((record, index) => toPersonSummary(record, counts[index] ?? 0))
+		.filter((person) => person.photoCount > 0)
+		.sort(
+			(left, right) =>
+				Number(right.known) - Number(left.known) ||
+				left.displayName.localeCompare(right.displayName) ||
+				right.photoCount - left.photoCount,
+		);
+}
+
+export async function getPersonPhotoGroups(personId: string): Promise<PersonPhotoGroup[]> {
+	const members = await getPersonPhotoMembers(personId);
+	const sections = getConfiguredSections();
+	const sectionsByName = new Map(sections.map((section) => [section.name, section]));
+	const groups = new Map<string, PersonPhotoGroup & { filePaths: string[] }>();
+
+	for (const member of members) {
+		const section = sectionsByName.get(member.sectionName);
+		if (!section) continue;
+		const filePath = parseMemberPath(member);
+		if (!filePath.length) continue;
+		const meta: StoredDirectoryMetaEntry | null = await readStoredMetaForFile(
+			section,
+			filePath,
+		).catch(() => null);
+		const fileName = path.posix.basename(member.filePath);
+		const inferred = getFileDate(fileName, null);
+		const date =
+			typeof meta?.date === "string" && meta.date.trim()
+				? meta.date.trim()
+				: inferred
+					? formatDayKey(inferred)
+					: "undated";
+		const folder = path.posix.dirname(member.filePath);
+		const groupKey = `${section.id}:${folder}:${date}`;
+		let group = groups.get(groupKey);
+		if (!group) {
+			group = {
+				sectionId: section.id,
+				sectionName: section.name,
+				folder,
+				date,
+				count: 0,
+				matchingFileCount: 0,
+				previewFiles: [],
+				matchingFiles: [],
+				locations: [],
+				filePaths: [],
+			};
+			groups.set(groupKey, group);
+		}
+		group.filePaths.push(member.filePath);
+		const label = meta?.location?.label || meta?.location?.locality;
+		if (label && !group.locations.includes(label)) group.locations.push(label);
+	}
+
+	return [...groups.values()]
+		.map((group) => {
+			const sortedPaths = [...new Set(group.filePaths)].sort();
+			return {
+				sectionId: group.sectionId,
+				sectionName: group.sectionName,
+				folder: group.folder,
+				date: group.date,
+				count: sortedPaths.length,
+				matchingFileCount: sortedPaths.length,
+				previewFiles: sortedPaths.slice(0, 4),
+				matchingFiles: sortedPaths,
+				locations: group.locations.slice(0, 3),
+			};
+		})
+		.sort(
+			(left, right) =>
+				right.date.localeCompare(left.date) ||
+				left.sectionName.localeCompare(right.sectionName) ||
+				left.folder.localeCompare(right.folder),
+		);
+}
+
+export async function clearPeopleNamespace() {
+	const client = await getPeopleClient();
+	const pattern = `${PEOPLE_NAMESPACE}:*`;
+	const keys: string[] = [];
+	for await (const batch of (client as unknown as {
+		scanIterator: (options: { MATCH: string; COUNT: number }) => AsyncIterable<string | string[]>;
+	}).scanIterator({ MATCH: pattern, COUNT: 200 })) {
+		if (Array.isArray(batch)) keys.push(...batch);
+		else if (typeof batch === "string") keys.push(batch);
+	}
+	for (const key of keys) {
+		await client.del(key);
+	}
+	clusterCache = null;
+}
