@@ -10,22 +10,20 @@
     },
     {
       "name": "p-digital-photo",
-      "dockerPath": "/media/nas/photo/Digital Photo",
-      "linuxPath": "/media/nas/photo/Digital Photo",
+      "dockerPath": "/media/nas/photo/photo-from-diskstation1/photo/Digital Photo",
+      "linuxPath": "/media/nas/photo/photo-from-diskstation1/photo/Digital Photo",
       "winPath": "P:/Digital Photo",
-      "thumbPath": "./data/Digital_Photo"
+      "macPath": "/Volumes/photo/photo-from-diskstation1/photo/Digital Photo"
     },
     {
       "name": "marina-1-5t-2022-04",
       "dockerPath": "/media/nas/photo/Photos/2022/Marina-5t/2022-04",
-      "linuxPath": "/media/nas/photo/Photos/2022/Marina-5t/2022-04",
-      "thumbPath": "./data/synology-photos/2022/Marina-5t/2022-04"
+      "linuxPath": "/media/nas/photo/Photos/2022/Marina-5t/2022-04"
     },
     {
       "name": "p-photos",
       "dockerPath": "/media/nas/photo/Photos",
-      "linuxPath": "/media/nas/photo/Photos",
-      "thumbPath": "./data/synology-photos"
+      "linuxPath": "/media/nas/photo/Photos"
     },
     {
       "name": "dji-drone",
