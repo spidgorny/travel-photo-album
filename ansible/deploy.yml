@@ -1,0 +1,232 @@
+---
+- name: Push committed changes from the local checkout
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    project_dir: "{{ playbook_dir | dirname }}"
+    deploy_branch: main
+    allow_dirty: false
+    push_changes: true
+  tasks:
+    - name: Push local branch to origin
+      when: push_changes | bool
+      block:
+        - name: Read current local branch
+          ansible.builtin.command:
+            cmd: git rev-parse --abbrev-ref HEAD
+            chdir: "{{ project_dir }}"
+          register: local_branch
+          changed_when: false
+
+        - name: Verify local branch matches deploy branch
+          ansible.builtin.assert:
+            that:
+              - local_branch.stdout == deploy_branch
+            fail_msg: >-
+              Local branch is "{{ local_branch.stdout }}" but deploy_branch is
+              "{{ deploy_branch }}". Checkout the branch or pass
+              -e deploy_branch=<branch>.
+
+        - name: Check for uncommitted tracked changes
+          ansible.builtin.command:
+            cmd: git status --porcelain --untracked-files=no
+            chdir: "{{ project_dir }}"
+          register: local_status
+          changed_when: false
+
+        - name: Verify tracked working tree is clean
+          ansible.builtin.assert:
+            that:
+              - local_status.stdout | length == 0 or allow_dirty | bool
+            fail_msg: >-
+              Local tracked files have uncommitted changes. Commit before
+              deploying or pass -e allow_dirty=true.
+
+        - name: Push local commits to origin
+          ansible.builtin.command:
+            cmd: git push origin "{{ deploy_branch }}"
+            chdir: "{{ project_dir }}"
+          register: push_result
+          changed_when: >-
+            'Everything up-to-date' not in (push_result.stdout ~ push_result.stderr)
+
+- name: Pull changes and rebuild Docker stack on the server
+  hosts: all
+  become: false
+  gather_facts: true
+  vars:
+    deploy_branch: main
+    deploy_path: "{{ ansible_env.HOME }}/dev/travel-photo-album"
+    repo_url: "https://github.com/spidgorny/travel-photo-album"
+    deploy_reset: false
+    health_url: "http://127.0.0.1:4567/api/health"
+    health_services_url: "http://127.0.0.1:3000/api/health/services"
+  tasks:
+    - name: Check whether the deployment checkout exists
+      ansible.builtin.stat:
+        path: "{{ deploy_path }}/.git"
+      register: deploy_checkout
+
+    - name: Clone repository on first deployment
+      ansible.builtin.git:
+        repo: "{{ repo_url }}"
+        dest: "{{ deploy_path }}"
+        version: "{{ deploy_branch }}"
+        update: false
+      when: not deploy_checkout.stat.exists
+
+    - name: Detect currently running Compose services
+      ansible.builtin.shell: |
+        set -eu
+        cd "{{ deploy_path }}"
+        if [ -f docker-compose.yml ]; then
+          docker compose ps --services --status running 2>/dev/null || true
+        fi
+      args:
+        executable: /bin/sh
+      register: running_services
+      changed_when: false
+
+    - name: Back up and stash dirty tracked server changes before pulling
+      ansible.builtin.shell: |
+        set -eu
+        cd "{{ deploy_path }}"
+        if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+          mkdir -p "$HOME/deploy-backups"
+          timestamp="$(date +%Y%m%d-%H%M%S)"
+          patch_file="$HOME/deploy-backups/travel-photo-album-${timestamp}.patch"
+          git diff HEAD --binary > "$patch_file"
+          git stash push --message "ansible-deploy-${timestamp}" >/dev/null
+          printf 'stashed:%s' "$patch_file"
+        else
+          printf 'clean'
+        fi
+      args:
+        executable: /bin/sh
+      register: server_dirty_backup
+      changed_when: "'stashed:' in server_dirty_backup.stdout"
+
+    - name: Fetch and fast-forward deployment checkout
+      ansible.builtin.shell: |
+        set -eu
+        cd "{{ deploy_path }}"
+        git fetch --prune origin "{{ deploy_branch }}"
+        git checkout "{{ deploy_branch }}"
+        if [ "{{ 'yes' if (deploy_reset | bool) else 'no' }}" = "yes" ]; then
+          git reset --hard "origin/{{ deploy_branch }}"
+        else
+          git merge --ff-only "origin/{{ deploy_branch }}"
+        fi
+        git rev-parse --short HEAD
+      args:
+        executable: /bin/sh
+      register: deploy_head
+      changed_when: true
+
+    - name: Select Compose profiles and services to restart
+      ansible.builtin.set_fact:
+        compose_profile_args: >-
+          {{ ((['--profile', 'visual'] if (running_services.stdout_lines | intersect(['siglip', 'visual-worker', 'visual-indexer']) | length > 0) else [])
+             + (['--profile', 'faces'] if (running_services.stdout_lines | intersect(['face-worker', 'face-indexer']) | length > 0) else [])
+             + (['--profile', 'ollama'] if ('ollama' in running_services.stdout_lines) else [])) | join(' ') }}
+        compose_services: >-
+          {{ (['typesense', 'kvrocks', 'redis', 'nextjs', 'media-worker', 'description-worker', 'search-indexer']
+             + (['siglip', 'visual-worker'] if ('siglip' in running_services.stdout_lines or 'visual-worker' in running_services.stdout_lines) else [])
+             + (['face-worker'] if ('face-worker' in running_services.stdout_lines) else [])
+             + (['ollama'] if ('ollama' in running_services.stdout_lines) else [])) | join(' ') }}
+
+    - name: Rebuild and restart Docker services
+      ansible.builtin.shell: |
+        set -eu
+        cd "{{ deploy_path }}"
+        docker compose {{ compose_profile_args }} up -d --build --remove-orphans --force-recreate --wait --wait-timeout 240 {{ compose_services }}
+      args:
+        executable: /bin/sh
+      register: compose_up
+      changed_when: true
+
+    - name: Verify all target containers are running
+      ansible.builtin.shell: |
+        set -eu
+        cd "{{ deploy_path }}"
+        running="$(docker compose {{ compose_profile_args }} ps --services --status running | sort)"
+        missing=""
+        for service in {{ compose_services }}; do
+          if ! printf '%s\n' "$running" | grep -qx "$service"; then
+            missing="$missing $service"
+          fi
+        done
+        if [ -n "$missing" ]; then
+          echo "Containers not running:$missing" >&2
+          exit 1
+        fi
+        printf '%s\n' "$running"
+      args:
+        executable: /bin/sh
+      register: container_status
+      changed_when: false
+
+    - name: Wait for Next.js HTTP health endpoint
+      ansible.builtin.shell: |
+        set -eu
+        attempt=1
+        while [ "$attempt" -le 60 ]; do
+          if body="$(curl -fsS --max-time 5 "{{ health_url }}" 2>/dev/null)" \
+            && printf '%s' "$body" | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"'; then
+            printf '%s\n' "$body"
+            exit 0
+          fi
+          attempt=$((attempt + 1))
+          sleep 2
+        done
+        echo "Next.js health check failed at {{ health_url }}" >&2
+        exit 1
+      args:
+        executable: /bin/sh
+      register: http_health
+      changed_when: false
+
+    - name: Verify core services report healthy
+      ansible.builtin.shell: |
+        cd "{{ deploy_path }}"
+        docker compose exec -T nextjs node <<'NODE'
+        (async () => {
+          const response = await fetch("{{ health_services_url }}");
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const snapshot = await response.json();
+          const required = new Set(["kvrocks", "redis", "queues", "typesense"]);
+          const bad = (snapshot.services || []).filter(
+            (service) => required.has(service.id) && service.status !== "healthy",
+          );
+          if (bad.length > 0) {
+            console.error("Unhealthy core services: " + JSON.stringify(bad));
+            process.exit(1);
+          }
+          console.log(JSON.stringify({
+            status: snapshot.status,
+            services: (snapshot.services || []).map(
+              (service) => `${service.id}:${service.status}`,
+            ),
+          }));
+        })().catch((error) => {
+          console.error(error);
+          process.exit(1);
+        });
+        NODE
+      args:
+        executable: /bin/sh
+      register: detailed_health
+      changed_when: false
+
+    - name: Report deployment summary
+      ansible.builtin.debug:
+        msg:
+          - "Server: {{ inventory_hostname }}"
+          - "Path: {{ deploy_path }}"
+          - "Branch: {{ deploy_branch }}"
+          - "Commit: {{ deploy_head.stdout_lines | last }}"
+          - "Local change backup: {{ server_dirty_backup.stdout }}"
+          - "Services restarted: {{ compose_services }}"
+          - "HTTP health: {{ http_health.stdout }}"
+          - "Core service health: {{ detailed_health.stdout }}"

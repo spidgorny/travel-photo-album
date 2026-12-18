@@ -363,6 +363,30 @@ pnpm queue:faces --force --limit 100
 
 **Model weights and licensing:** the InsightFace Python package and its pretrained model packs have separate licenses. Verify that the selected model license permits your intended use before downloading or redistributing weights; the library license alone does not cover the model.
 
+### Deploy to the server with Ansible
+
+`deploy.sh` runs `ansible/deploy.yml` against the host defined in
+`ansible/inventory.yml` (default alias `server` / `slawa@192.168.1.210`):
+
+```bash
+./deploy.sh
+```
+
+The playbook:
+1. Pushes the current local `main` branch to `origin` (fails if tracked files are dirty).
+2. SSHs to the server and pulls `~/dev/travel-photo-album` with fast-forward merge.
+   Any tracked local server changes are backed up to
+   `~/deploy-backups/travel-photo-album-<timestamp>.patch` and stashed first.
+3. Rebuilds and recreates the Compose services, auto-detecting currently running
+   optional profiles (`visual`, `faces`, `ollama`) as well as the core services.
+4. Waits for containers, checks `http://127.0.0.1:4567/api/health`, then verifies
+   core services (`kvrocks`, `redis`, `queues`, `typesense`) are healthy in
+   `/api/health/services`.
+
+Useful overrides: `./deploy.sh -e deploy_branch=main`,
+`./deploy.sh -e push_changes=false`, `./deploy.sh -e deploy_reset=true`
+(match `origin/main` exactly on the server), or `-e allow_dirty=true`.
+
 ### Queue a full collection scan
 
 ```bash
