@@ -162,11 +162,13 @@ When a folder contains only undated photos, the gallery instead provides a filen
 
 #### Security / deployment posture
 
-This app has **no authentication** and is intended for **LAN-only use behind a
-trusted reverse proxy or VPN** (e.g. Tailscale) on the same host. Docker Compose
-binds published ports (Next.js, Typesense, Kvrocks, Redis) to `127.0.0.1` for
-exactly this reason. Do not publish these ports to the public internet; if the
-exposure model changes, put authentication in front of the app first.
+This app has **no authentication** and is intended for **trusted LAN or VPN
+use only**. Docker Compose binds published ports (Next.js, Typesense, Kvrocks,
+Redis, Ollama, SigLIP) to `0.0.0.0` by default so other machines on the LAN can
+reach them. Set `LAN_BIND_ADDRESS=127.0.0.1` to restrict published ports to a
+local reverse proxy/VPN instead. Never expose these ports to the public
+internet; if the exposure model changes, put authentication in front of the app
+first.
 
 ### 1. Install dependencies
 

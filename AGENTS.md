@@ -27,8 +27,8 @@ Anything that speeds up browsing or enrichment for large archives is in scope; a
 
 ## Security posture
 
-- **LAN-only-behind-proxy policy**: the app has **no authentication by design** (no middleware/session checks; `next-auth` is unused dead code). It must only be reachable from a trusted LAN, VPN (e.g. Tailscale), or a reverse proxy on the same host. **Never expose the Next.js port or Docker service ports (Typesense/Kvrocks/Redis) to the public internet.**
-- `docker-compose.yml` binds all published ports to `127.0.0.1` so a host reverse proxy/VPN is the intended entry point. Remove the `127.0.0.1:` prefix only inside a trusted network.
+- **LAN-only policy**: the app has **no authentication by design** (no middleware/session checks; `next-auth` is unused dead code). It must only be reachable from a trusted LAN or VPN (e.g. Tailscale). **Never expose the Next.js port or Docker service ports (Typesense/Kvrocks/Redis/Ollama/SigLIP) to the public internet.**
+- `docker-compose.yml` binds published ports to `${LAN_BIND_ADDRESS:-0.0.0.0}` so LAN machines can reach them. Set `LAN_BIND_ADDRESS=127.0.0.1` to restrict them to a local reverse proxy/VPN instead.
 - Mutating/expensive endpoints are unauthenticated under this policy (`PATCH /api/meta`, `POST /api/describe`, `POST /api/visual`, `POST /api/scans`, `POST /api/search-rebuild`). If the deployment exposure changes, add authentication in front of `/api/**` first.
 
 ## Dependency traps
