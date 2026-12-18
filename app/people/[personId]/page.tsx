@@ -9,6 +9,7 @@ import {
 } from "../../../lib/faces/people-store";
 import { AppHeader } from "../../_components/app-header";
 import { PersonRenameForm } from "../../_components/person-rename-form";
+import { PersonMergeForm } from "../../_components/person-merge-form";
 import { SearchResultPreviewGrid } from "../../_components/search-result-preview-grid";
 import type { UISection } from "../../_components/ui-types";
 import { buildHomeDayHref } from "../../_components/url-paths";
@@ -113,6 +114,10 @@ export default async function PersonPage({ params }: PersonPageProps) {
 								personId={person.id}
 								currentName={person.name}
 								known={person.known}
+							/>
+							<PersonMergeForm
+								personId={person.id}
+								personLabel={person.displayName}
 							/>
 						</div>
 					</div>
