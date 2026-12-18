@@ -148,7 +148,7 @@ services:
     profiles: ["ollama"]
     image: ollama/ollama:latest
     ports:
-      - "127.0.0.1:11434:11434"
+      - "127.0.0.1:${OLLAMA_HOST_PORT:-11434}:11434"
     volumes:
       - dev_ollama_data:/root/.ollama
     healthcheck:
