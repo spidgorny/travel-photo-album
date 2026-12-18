@@ -82,6 +82,7 @@ Route handlers in `app/api/**` are thin adapters over the filesystem and metadat
 - `/api/photo` streams original assets
 - `/api/thumb` serves or generates thumbnails
 - `/api/meta` returns normalized metadata plus the raw stored metadata entry
+- `/api/random` returns a random image plus its properties and absolute `thumbnailUrl`, `imageUrl`, and `metaUrl` links (optional `?section=<name|id>`; CORS-enabled for LAN consumers)
 - `/api/info`, `/api/folder-info`, and `/api/queue-info` power sidebars and ops widgets
 
 ### Storage model

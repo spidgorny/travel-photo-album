@@ -97,6 +97,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
 				status: 304,
 				headers: {
 					"Cache-Control": "public, max-age=31536000, immutable, s-maxage=31536000",
+					"Access-Control-Allow-Origin": "*",
 					ETag: etag,
 					"X-Thumb": thumb.source,
 				},
@@ -108,12 +109,16 @@ export async function GET(_request: Request, { params }: RouteContext) {
 			headers: {
 				"Content-Type": thumb.mimeType,
 				"Cache-Control": "public, max-age=31536000, immutable, s-maxage=31536000",
+				"Access-Control-Allow-Origin": "*",
 				ETag: etag,
 				"X-Thumb": thumb.source,
 			},
 		});
 	} catch (error) {
-		return Response.json(jsonError(error), { status: 500 });
+		return Response.json(jsonError(error), {
+			status: 500,
+			headers: { "Access-Control-Allow-Origin": "*" },
+		});
 	}
 }
 

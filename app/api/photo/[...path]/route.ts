@@ -49,6 +49,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
 				status: 304,
 				headers: {
 					"Cache-Control": "public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800",
+					"Access-Control-Allow-Origin": "*",
 					ETag: etag,
 				},
 			});
@@ -60,6 +61,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
 			headers: {
 				"Content-Type": mimeType,
 				"Cache-Control": "public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800",
+				"Access-Control-Allow-Origin": "*",
 				ETag: etag,
 			},
 		});
@@ -70,7 +72,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
 				section,
 				fullPath,
 			}) as PhotoErrorResponse,
-			{ status: 500 },
+			{ status: 500, headers: { "Access-Control-Allow-Origin": "*" } },
 		);
 	}
 }
