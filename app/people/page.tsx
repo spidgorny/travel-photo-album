@@ -13,7 +13,14 @@ export const metadata: Metadata = {
 	description: "Browse people and unknown face clusters detected across your photo archive.",
 };
 
-export default async function PeoplePage() {
+interface PeoplePageProps {
+	searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}
+
+export default async function PeoplePage({ searchParams }: PeoplePageProps) {
+	const params = (await searchParams) ?? {};
+	const tabParam = Array.isArray(params.tab) ? params.tab[0] : params.tab;
+	const initialTab = tabParam === "unknown" ? "unknown" : undefined;
 	const sections = getConfig().sections.map((section, index) => ({
 		...section,
 		id: index,
@@ -45,7 +52,11 @@ export default async function PeoplePage() {
 							photo, or name an unknown face to turn it into a known person.
 						</p>
 					</div>
-					<PeopleDirectory initialPeople={people} loadError={loadError} />
+					<PeopleDirectory
+						initialPeople={people}
+						loadError={loadError}
+						initialTab={initialTab}
+					/>
 				</section>
 			</main>
 		</div>

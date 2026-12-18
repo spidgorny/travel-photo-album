@@ -9,13 +9,15 @@ import { buildPersonHref } from "../../lib/faces/face-urls";
 export function PeopleDirectory({
 	initialPeople,
 	loadError = "",
+	initialTab,
 }: {
 	initialPeople: PersonSummary[];
 	loadError?: string;
+	initialTab?: "known" | "unknown";
 }) {
 	const [query, setQuery] = useState("");
-	const [tab, setTab] = useState<"known" | "unknown">(() =>
-		initialPeople.some((person) => person.known) ? "known" : "unknown",
+	const [tab, setTab] = useState<"known" | "unknown">(
+		initialTab ?? (initialPeople.some((person) => person.known) ? "known" : "unknown"),
 	);
 	const filtered = useMemo(() => {
 		const normalized = query.trim().toLowerCase();

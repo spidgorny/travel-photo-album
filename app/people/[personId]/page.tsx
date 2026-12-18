@@ -89,6 +89,12 @@ export default async function PersonPage({ params }: PersonPageProps) {
 								>
 									← People
 								</Link>
+								<Link
+									href="/people?tab=unknown"
+									className="text-xs font-semibold uppercase tracking-[0.2em] text-violet-300 transition hover:text-violet-200"
+								>
+									Unnamed people →
+								</Link>
 								<span
 									className={[
 										"rounded-full border px-2.5 py-1 text-xs font-medium",
