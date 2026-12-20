@@ -8,6 +8,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -131,6 +132,24 @@ class ApiClient(private val baseUrl: String, private val uploadToken: String = "
     suspend fun healthCheck(): Boolean {
         val body = executeText(buildRequest("/api/health").get().build())
         return body.contains("\"ok\"") || body.contains("\"status\"")
+    }
+
+    suspend fun downloadMedia(path: String, target: File): File = withContext(Dispatchers.IO) {
+        val request = buildRequest(path).get().build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                val body = response.body?.string().orEmpty()
+                throw ApiException(response.code, "HTTP ${response.code}: ${body.take(300)}")
+            }
+            val body = response.body ?: throw IOException("Empty response body")
+            target.parentFile?.mkdirs()
+            body.byteStream().use { input ->
+                target.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+        }
+        target
     }
 
     private fun encodeParam(value: String): String =

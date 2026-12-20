@@ -466,6 +466,7 @@ fun GalleryScreen(settings: AppSettings) {
             items = items,
             initialIndex = openIndex.coerceIn(0, items.lastIndex),
             settings = settings,
+            api = api,
             onClose = { viewerIndex = null },
         )
     }

@@ -1,5 +1,8 @@
 package com.spidgorny.travelphoto.ui
 
+import android.content.ClipData
+import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -10,12 +13,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,8 +44,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.FileProvider
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -48,20 +58,65 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.spidgorny.travelphoto.data.ApiClient
 import com.spidgorny.travelphoto.data.AppSettings
 import com.spidgorny.travelphoto.data.MediaItemDto
 import com.spidgorny.travelphoto.data.absoluteUrl
+import kotlinx.coroutines.launch
+import java.io.File
 
 @Composable
 fun PhotoViewer(
     items: List<MediaItemDto>,
     initialIndex: Int,
     settings: AppSettings,
+    api: ApiClient,
     onClose: () -> Unit,
 ) {
     BackHandler(onBack = onClose)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val pagerState = rememberPagerState(initialPage = initialIndex, pageCount = { items.size })
     val current = items.getOrNull(pagerState.currentPage) ?: return
+    var sharing by remember { mutableStateOf(false) }
+
+    fun shareItem(item: MediaItemDto) {
+        if (sharing) return
+        sharing = true
+        scope.launch {
+            try {
+                val safeName = item.fileName
+                    .substringAfterLast('/')
+                    .ifBlank { if (item.mediaKind == "video") "video.mp4" else "photo.jpg" }
+                val shareDir = File(context.cacheDir, "shared_media").apply { mkdirs() }
+                val target = File(shareDir, safeName)
+                api.downloadMedia(item.imageUrl, target)
+                val uri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    target,
+                )
+                val mimeType = item.mimeType.ifBlank {
+                    if (item.mediaKind == "video") "video/*" else "image/*"
+                }
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = mimeType
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    clipData = ClipData.newRawUri(item.fileName, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(intent, "Share ${item.fileName}"))
+            } catch (caught: Exception) {
+                Toast.makeText(
+                    context,
+                    "Share failed: ${caught.message ?: "unknown error"}",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } finally {
+                sharing = false
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -91,6 +146,7 @@ fun PhotoViewer(
         Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
+                .fillMaxWidth()
                 .padding(top = 28.dp, start = 8.dp, end = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -98,13 +154,32 @@ fun PhotoViewer(
             IconButton(onClick = onClose) {
                 Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
             }
-            Surface(color = Color.Black.copy(alpha = 0.45f)) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.45f),
+                modifier = Modifier.weight(1f),
+            ) {
                 Text(
                     text = "${current.fileName}  ·  ${current.date}  ·  ${pagerState.currentPage + 1}/${items.size}",
                     color = Color.White,
                     style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 )
+            }
+            IconButton(
+                onClick = { shareItem(current) },
+                enabled = !sharing,
+            ) {
+                if (sharing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(Icons.Default.Share, contentDescription = "Share", tint = Color.White)
+                }
             }
         }
     }
