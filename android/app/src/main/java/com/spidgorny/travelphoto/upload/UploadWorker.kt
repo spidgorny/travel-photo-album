@@ -134,10 +134,22 @@ class UploadWorker(
     }
 
     private fun queryDisplayName(resolver: android.content.ContentResolver, uri: Uri): String? {
-        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (index >= 0) return cursor.getString(index)
+        val attempts = listOf(
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            null,
+        )
+        for (projection in attempts) {
+            try {
+                resolver.query(uri, projection, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val displayIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val value = if (displayIndex >= 0) cursor.getString(displayIndex) else null
+                        if (!value.isNullOrBlank()) return value
+                    }
+                }
+            } catch (_: Exception) {
+                // Try the next projection.
             }
         }
         return null

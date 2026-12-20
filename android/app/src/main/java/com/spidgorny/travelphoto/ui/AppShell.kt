@@ -58,11 +58,17 @@ fun AppShell(
     var uploadStatus by remember { mutableStateOf("") }
 
     val picker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(),
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris: List<Uri> ->
         if (uris.isEmpty() || !configured) return@rememberLauncherForActivityResult
         val workManager = WorkManager.getInstance(context)
         uris.forEach { uri ->
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
             val request = OneTimeWorkRequestBuilder<UploadWorker>()
                 .setInputData(
                     Data.Builder()
@@ -141,7 +147,7 @@ fun AppShell(
                 },
                 actions = {
                     if (!showSettings && configured) {
-                        IconButton(onClick = { picker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                        IconButton(onClick = { picker.launch(arrayOf("image/*")) }) {
                             Icon(Icons.Default.Upload, contentDescription = "Upload photos")
                         }
                     }
