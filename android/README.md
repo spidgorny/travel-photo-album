@@ -1,0 +1,30 @@
+# Travel Photo Album — Android client
+
+Native Kotlin + Jetpack Compose app for LAN browsing and uploads against the photo server.
+
+## Features (Phase 1)
+
+- Configure server URL, optional upload token, and collection (`/api/sections`)
+- Large paged timeline gallery (`/api/media`) with date bounds / month scrubber (`/api/media/bounds`)
+- Fullscreen swipe viewer with pinch zoom
+- Pick photos with Android Photo Picker and upload in background via WorkManager
+- Resumable chunked uploads (`/api/uploads/init`, `PUT /api/uploads/{id}?offset=`, `GET` status, `/complete`)
+- Upload path is decided by the server from EXIF capture date: `<year>/<year>-<month>/<original-filename>`
+- Identical content at the same path is treated as success; different content returns `409` and is never overwritten
+
+## Build
+
+```bash
+cd android
+ANDROID_HOME="$HOME/Library/Android/sdk" ./gradlew :app:assembleDebug
+```
+
+APK output: `android/app/build/outputs/apk/debug/app-debug.apk`
+
+Install with `adb install -r android/app/build/outputs/apk/debug/app-debug.apk`.
+
+## Development notes
+
+- `minSdk` is 26; target/compile SDK 36.
+- Cleartext HTTP is permitted via `res/xml/network_security_config.xml` for LAN-only servers.
+- Upload sessions are persisted on-device by WorkManager and resumed from the server-reported offset.

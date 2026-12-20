@@ -38,15 +38,17 @@ services:
       TYPESENSE_COLLECTION: travel-photo-album-media
       SIGLIP_URL: ${NEXTJS_SIGLIP_URL:-http://siglip:8091}
       OLLAMA_BASE_URL: ${NEXTJS_OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      UPLOAD_STAGING_PATH: /app/upload-staging
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
     volumes:
       - ./data:/app/data
+      - upload_staging:/app/upload-staging
       - type: bind
         source: ${MEDIA_ROOT_HOST_PATH:-/Volumes/photo}
         target: ${MEDIA_ROOT_CONTAINER_PATH:-/media/nas/photo}
-        read_only: true
+        read_only: false
     develop:
       watch:
         - action: sync+restart
@@ -575,3 +577,4 @@ volumes:
   ollama_data:
   typesense_data:
   face_model_cache:
+  upload_staging:

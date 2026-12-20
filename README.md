@@ -83,6 +83,8 @@ Route handlers in `app/api/**` are thin adapters over the filesystem and metadat
 - `/api/thumb` serves or generates thumbnails
 - `/api/meta` returns normalized metadata plus the raw stored metadata entry
 - `/api/random` returns a random image plus its properties and absolute `thumbnailUrl`, `imageUrl`, and `metaUrl` links (optional `?section=<name|id>`; CORS-enabled for LAN consumers)
+- `/api/sections` lists configured collection names/IDs; `/api/media` returns cursor-paginated timeline items (`section`, `cursor`, `limit`, optional `from`/`to`); `/api/media/bounds` returns earliest/latest dates, monthly buckets, and undated count
+- `/api/uploads/init`, `/api/uploads/[uploadId]` (GET/PUT chunk/DELETE), and `/api/uploads/[uploadId]/complete` implement resumable chunked photo uploads into `<year>/<year>-<month>/<original-filename>`; optional `UPLOAD_TOKEN` (sent as `X-Upload-Token`) protects mutating endpoints
 - `/api/info`, `/api/folder-info`, and `/api/queue-info` power sidebars and ops widgets
 
 ### Storage model
@@ -394,6 +396,10 @@ The playbook:
 Useful overrides: `./deploy.sh -e deploy_branch=main`,
 `./deploy.sh -e push_changes=false`, `./deploy.sh -e deploy_reset=true`
 (match `origin/main` exactly on the server), or `-e allow_dirty=true`.
+
+### Android client
+
+A native Kotlin + Jetpack Compose client lives in `android/`. It browses a selected collection as a paged timeline, shows earliest/latest date bounds and month filters, opens a swipeable zoom viewer, and uploads photos with resumable WorkManager uploads. See `android/README.md` for build/install instructions.
 
 ### Queue a full collection scan
 

@@ -46,7 +46,8 @@ COPY --from=builder /app/docs/data-flow.svg ./docs/data-flow.svg
 COPY --from=builder /app/next.config.ts ./next.config.ts
 
 # Run as non-root user
-RUN groupadd --gid 1001 nodejs && useradd --uid 1001 --gid 1001 --shell /usr/sbin/nologin nextjs
+RUN groupadd --gid 1001 nodejs && useradd --uid 1001 --gid 1001 --shell /usr/sbin/nologin nextjs \
+&& mkdir -p /app/upload-staging && chown -R nextjs:nodejs /app/upload-staging
 USER nextjs
 
 EXPOSE 3000
