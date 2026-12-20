@@ -128,6 +128,7 @@ fun GalleryScreen(settings: AppSettings) {
         loadFirstPage()
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
         val currentBounds = bounds
         if (currentBounds != null) {
@@ -266,5 +267,6 @@ fun GalleryScreen(settings: AppSettings) {
             settings = settings,
             onClose = { viewerIndex = null },
         )
+    }
     }
 }

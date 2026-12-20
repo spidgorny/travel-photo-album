@@ -46,3 +46,5 @@ android/**/build/
 android/**/*.apk
 android/**/*.aab
 *.iml
+
+android/.kotlin/
