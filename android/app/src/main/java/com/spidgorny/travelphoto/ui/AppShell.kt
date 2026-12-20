@@ -27,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.work.BackoffPolicy
@@ -57,6 +58,14 @@ fun AppShell(
     var showSettings by remember { mutableStateOf(!configured) }
     var uploadStatus by remember { mutableStateOf("") }
     var viewerVisible by remember { mutableStateOf(false) }
+    val topBarScrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior(
+        canScroll = { !showSettings && !viewerVisible && configured },
+    )
+    LaunchedEffect(viewerVisible) {
+        if (!viewerVisible) {
+            topBarScrollBehavior.state.heightOffset = 0f
+        }
+    }
 
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
@@ -125,10 +134,12 @@ fun AppShell(
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(topBarScrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             if (!viewerVisible) {
                 TopAppBar(
+                    scrollBehavior = topBarScrollBehavior,
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.surface,
                     ),
