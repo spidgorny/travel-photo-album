@@ -56,6 +56,7 @@ fun AppShell(
     val configured = settings.baseUrl.isNotBlank() && settings.sectionName.isNotBlank()
     var showSettings by remember { mutableStateOf(!configured) }
     var uploadStatus by remember { mutableStateOf("") }
+    var viewerVisible by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
@@ -126,38 +127,40 @@ fun AppShell(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
-                title = {
-                    Column {
-                        Text(
-                            if (showSettings) "Settings" else "Travel Photo Album",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        if (!showSettings && configured) {
+            if (!viewerVisible) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                    ),
+                    title = {
+                        Column {
                             Text(
-                                settings.sectionName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                if (showSettings) "Settings" else "Travel Photo Album",
+                                style = MaterialTheme.typography.titleMedium,
                             )
+                            if (!showSettings && configured) {
+                                Text(
+                                    settings.sectionName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
-                    }
-                },
-                actions = {
-                    if (!showSettings && configured) {
-                        IconButton(onClick = { picker.launch(arrayOf("image/*")) }) {
-                            Icon(Icons.Default.Upload, contentDescription = "Upload photos")
+                    },
+                    actions = {
+                        if (!showSettings && configured) {
+                            IconButton(onClick = { picker.launch(arrayOf("image/*")) }) {
+                                Icon(Icons.Default.Upload, contentDescription = "Upload photos")
+                            }
                         }
-                    }
-                    if (configured) {
-                        IconButton(onClick = { showSettings = !showSettings }) {
-                            Icon(Icons.Default.Settings, contentDescription = "Settings")
+                        if (configured) {
+                            IconButton(onClick = { showSettings = !showSettings }) {
+                                Icon(Icons.Default.Settings, contentDescription = "Settings")
+                            }
                         }
-                    }
-                },
-            )
+                    },
+                )
+            }
         },
     ) { padding ->
         Box(
@@ -180,7 +183,7 @@ fun AppShell(
                 )
             } else {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    if (uploadStatus.isNotBlank()) {
+                    if (uploadStatus.isNotBlank() && !viewerVisible) {
                         Text(
                             uploadStatus,
                             style = MaterialTheme.typography.labelMedium,
@@ -190,7 +193,10 @@ fun AppShell(
                                 .padding(horizontal = 14.dp, vertical = 6.dp),
                         )
                     }
-                    GalleryScreen(settings)
+                    GalleryScreen(
+                        settings = settings,
+                        onViewerVisibilityChange = { viewerVisible = it },
+                    )
                 }
             }
         }

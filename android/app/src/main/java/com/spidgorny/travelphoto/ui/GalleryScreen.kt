@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -58,7 +59,10 @@ import java.time.YearMonth
 import kotlin.math.abs
 
 @Composable
-fun GalleryScreen(settings: AppSettings) {
+fun GalleryScreen(
+    settings: AppSettings,
+    onViewerVisibilityChange: (Boolean) -> Unit = {},
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val api = remember(settings.baseUrl, settings.uploadToken) {
@@ -76,6 +80,13 @@ fun GalleryScreen(settings: AppSettings) {
     var pendingDay by remember { mutableStateOf<String?>(null) }
     val gridState = rememberLazyGridState()
     val cells = remember(items) { buildGalleryCells(items) }
+
+    LaunchedEffect(viewerIndex != null) {
+        onViewerVisibilityChange(viewerIndex != null)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onViewerVisibilityChange(false) }
+    }
 
     fun rangeForMonth(month: String?): Pair<String?, String?> {
         if (month == null) return null to null
