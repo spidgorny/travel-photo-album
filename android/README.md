@@ -6,7 +6,7 @@ Native Kotlin + Jetpack Compose app for LAN browsing and uploads against the pho
 
 - Configure server URL, optional upload token, and collection (`/api/sections`)
 - Large paged timeline gallery (`/api/media`) with date bounds / month scrubber (`/api/media/bounds`)
-- Fullscreen swipe viewer with pinch zoom
+- Fullscreen swipe viewer with pinch zoom and ExoPlayer video playback
 - Pick photos with the system document picker (SAF) so original filenames are preserved, then upload in background via WorkManager
 - Resumable chunked uploads (`/api/uploads/init`, `PUT /api/uploads/{id}?offset=`, `GET` status, `/complete`)
 - Upload path is decided by the server from EXIF capture date: `<year>/<year>-<month>/<original-filename>`
