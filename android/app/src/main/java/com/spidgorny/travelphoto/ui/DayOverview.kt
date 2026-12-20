@@ -1,5 +1,6 @@
 package com.spidgorny.travelphoto.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -25,7 +27,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -112,6 +113,7 @@ fun DayOverviewScreen(
         error = ""
         days = emptyList()
         nextCursor = null
+        total = 0
         try {
             val (from, to) = rangeForFilter()
             val page = api.loadDays(
@@ -161,84 +163,83 @@ fun DayOverviewScreen(
         loadFirstPage()
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    BackHandler(onBack = onBack)
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 120.dp),
+        state = gridState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        item(
+            key = "overview-header",
+            span = { GridItemSpan(maxLineSpan) },
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    "Day overview",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+            ) {
                 Text(
                     "$total day" + (if (total == 1) "" else "s") + " · one cover per day",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
                 )
-            }
-            TextButton(onClick = onBack) {
-                Text("Day details")
-            }
-        }
-
-        if (currentBounds != null) {
-            Column(modifier = Modifier.padding(horizontal = 12.dp)) {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 2.dp),
-                ) {
-                    item {
-                        FilterChip(
-                            selected = selectedYear == null,
-                            onClick = {
-                                selectedYear = null
-                                selectedMonth = null
-                            },
-                            label = { Text("All years") },
-                        )
-                    }
-                    items(yearBuckets, key = { it.year }) { bucket ->
-                        val active = selectedYear == bucket.year
-                        FilterChip(
-                            selected = active,
-                            onClick = {
-                                val next = if (active) null else bucket.year
-                                selectedYear = next
-                                val month = selectedMonth
-                                if (month != null && (next == null || !month.startsWith("$next-"))) {
+                if (currentBounds != null) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(vertical = 2.dp),
+                    ) {
+                        item {
+                            FilterChip(
+                                selected = selectedYear == null,
+                                onClick = {
+                                    selectedYear = null
                                     selectedMonth = null
-                                }
-                            },
-                            label = { Text("${bucket.year} · ${bucket.count}") },
-                        )
+                                },
+                                label = { Text("All years") },
+                            )
+                        }
+                        items(yearBuckets, key = { it.year }) { bucket ->
+                            val active = selectedYear == bucket.year
+                            FilterChip(
+                                selected = active,
+                                onClick = {
+                                    val next = if (active) null else bucket.year
+                                    selectedYear = next
+                                    val month = selectedMonth
+                                    if (month != null && (next == null || !month.startsWith("$next-"))) {
+                                        selectedMonth = null
+                                    }
+                                },
+                                label = { Text("${bucket.year} · ${bucket.count}") },
+                            )
+                        }
                     }
-                }
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 2.dp),
-                ) {
-                    item {
-                        FilterChip(
-                            selected = selectedMonth == null,
-                            onClick = { selectedMonth = null },
-                            label = { Text("All months") },
-                        )
-                    }
-                    items(monthBuckets, key = { it.month }) { bucket ->
-                        val active = selectedMonth == bucket.month
-                        FilterChip(
-                            selected = active,
-                            onClick = {
-                                val next = if (active) null else bucket.month
-                                selectedMonth = next
-                                if (next != null) selectedYear = next.take(4)
-                            },
-                            label = { Text("${bucket.month} · ${bucket.count}") },
-                        )
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(vertical = 2.dp),
+                    ) {
+                        item {
+                            FilterChip(
+                                selected = selectedMonth == null,
+                                onClick = { selectedMonth = null },
+                                label = { Text("All months") },
+                            )
+                        }
+                        items(monthBuckets, key = { it.month }) { bucket ->
+                            val active = selectedMonth == bucket.month
+                            FilterChip(
+                                selected = active,
+                                onClick = {
+                                    val next = if (active) null else bucket.month
+                                    selectedMonth = next
+                                    if (next != null) selectedYear = next.take(4)
+                                },
+                                label = { Text("${bucket.month} · ${bucket.count}") },
+                            )
+                        }
                     }
                 }
             }
@@ -246,65 +247,77 @@ fun DayOverviewScreen(
 
         when {
             loading && days.isEmpty() -> {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
                 }
             }
             error.isNotBlank() && days.isEmpty() -> {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(24.dp),
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(error, color = MaterialTheme.colorScheme.error)
-                        Spacer(Modifier.height(12.dp))
-                        Button(onClick = { scope.launch { loadFirstPage() } }) {
-                            Text("Retry")
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(24.dp),
+                        ) {
+                            Text(error, color = MaterialTheme.colorScheme.error)
+                            Spacer(Modifier.height(12.dp))
+                            Button(onClick = { scope.launch { loadFirstPage() } }) {
+                                Text("Retry")
+                            }
                         }
                     }
                 }
             }
             days.isEmpty() -> {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        "No days with photos in this range",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "No days with photos in this range",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             else -> {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 120.dp),
-                    state = gridState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    gridItems(days, key = { it.date }) { day ->
-                        DayCoverTile(day = day, settings = settings, onClick = { onOpenDay(day.date) })
-                    }
-                    if (nextCursor != null) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            LaunchedEffect(nextCursor) { loadMore() }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                CircularProgressIndicator()
-                            }
+                gridItems(days, key = { it.date }) { day ->
+                    DayCoverTile(day = day, settings = settings, onClick = { onOpenDay(day.date) })
+                }
+                if (nextCursor != null) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        LaunchedEffect(nextCursor) { loadMore() }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator()
                         }
                     }
-                    if (error.isNotBlank() && days.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Text(
-                                error,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.padding(12.dp),
-                            )
-                        }
+                }
+                if (error.isNotBlank() && days.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Text(
+                            error,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(12.dp),
+                        )
                     }
                 }
             }

@@ -26,7 +26,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -39,10 +38,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -61,6 +63,8 @@ import kotlin.math.abs
 @Composable
 fun GalleryScreen(
     settings: AppSettings,
+    showOverview: Boolean,
+    onShowOverviewChange: (Boolean) -> Unit,
     onViewerVisibilityChange: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -76,9 +80,9 @@ fun GalleryScreen(
     var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var viewerIndex by remember { mutableStateOf<Int?>(null) }
-    var showOverview by remember { mutableStateOf(false) }
     var pendingDay by remember { mutableStateOf<String?>(null) }
     val gridState = rememberLazyGridState()
+    var galleryHeaderBounds by remember { mutableStateOf<Rect?>(null) }
     val cells = remember(items) { buildGalleryCells(items) }
 
     LaunchedEffect(viewerIndex != null) {
@@ -100,7 +104,8 @@ fun GalleryScreen(
         val flatIndex = list.indexOfFirst { it.date == date }
         if (flatIndex < 0) return -1
         val headersBefore = list.subList(0, flatIndex).map { it.date }.distinct().size
-        return flatIndex + headersBefore
+        val galleryHeaderOffset = if (bounds != null) 1 else 0
+        return flatIndex + headersBefore + galleryHeaderOffset
     }
 
     suspend fun loadNextPageAwait(): Boolean {
@@ -192,7 +197,9 @@ fun GalleryScreen(
     suspend fun navigateDay(direction: Int) {
         if (loading || items.isEmpty()) return
         var snapshot = items
-        val currentIndex = gridState.firstVisibleItemIndex.coerceIn(0, snapshot.lastIndex)
+        val galleryHeaderOffset = if (bounds != null) 1 else 0
+        val currentIndex = (gridState.firstVisibleItemIndex - galleryHeaderOffset)
+            .coerceIn(0, snapshot.lastIndex)
         val currentDate = snapshot[currentIndex].date
         var targetDate = targetDay(snapshot, currentDate, direction)
         while (targetDate == null && direction > 0 && nextCursor != null) {
@@ -211,16 +218,23 @@ fun GalleryScreen(
         scope.launch { navigateDay(direction) }
     }
 
-    val visibleDay by remember(cells) {
+    val galleryHeaderOffset = if (bounds != null) 1 else 0
+    val visibleDay by remember(cells, galleryHeaderOffset) {
         derivedStateOf {
-            val index = gridState.firstVisibleItemIndex.coerceIn(0, (cells.size - 1).coerceAtLeast(0))
-            cells.getOrNull(index)?.date
+            val cellIndex = (gridState.firstVisibleItemIndex - galleryHeaderOffset)
+                .coerceIn(0, (cells.size - 1).coerceAtLeast(0))
+            cells.getOrNull(cellIndex)?.date
         }
     }
 
     LaunchedEffect(settings.sectionName, settings.baseUrl) {
-        showOverview = false
         pendingDay = null
+    }
+
+    LaunchedEffect(showOverview) {
+        if (showOverview) {
+            viewerIndex = null
+        }
     }
 
     LaunchedEffect(settings.sectionName, settings.baseUrl, selectedMonth) {
@@ -228,110 +242,37 @@ fun GalleryScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-    if (showOverview) {
-        DayOverviewScreen(
-            api = api,
-            settings = settings,
-            bounds = bounds,
-            onBack = { showOverview = false },
-            onOpenDay = { date ->
-                val month = date.take(7)
-                pendingDay = date
-                showOverview = false
-                if (selectedMonth != month) {
-                    selectedMonth = month
-                } else {
-                    scope.launch {
-                        val target = pendingDay
-                        pendingDay = null
-                        if (target != null) scrollToDay(target)
-                    }
-                }
-            },
-        )
-    } else {
-    Column(modifier = Modifier.fillMaxSize()) {
-        val currentBounds = bounds
-        if (currentBounds != null) {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "${currentBounds.earliest ?: "—"}  →  ${currentBounds.latest ?: "—"}",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        "${currentBounds.total} item" + if (currentBounds.total == 1) "" else "s",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "Day ${visibleDay ?: "—"}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            "Swipe ← → to change day",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    TextButton(
-                        onClick = {
-                            viewerIndex = null
-                            showOverview = true
-                        },
-                    ) {
-                        Text("Day overview")
-                    }
-                }
-                if (currentBounds.buckets.isNotEmpty()) {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(vertical = 6.dp),
-                    ) {
-                        item {
-                            FilterChip(
-                                selected = selectedMonth == null,
-                                onClick = {
-                                    pendingDay = null
-                                    selectedMonth = null
-                                },
-                                label = { Text("All") },
-                            )
-                        }
-                        items(currentBounds.buckets, key = { it.month }) { bucket ->
-                            FilterChip(
-                                selected = selectedMonth == bucket.month,
-                                onClick = {
-                                    pendingDay = null
-                                    selectedMonth = if (selectedMonth == bucket.month) null else bucket.month
-                                },
-                                label = { Text("${bucket.month} · ${bucket.count}") },
-                            )
+        if (showOverview) {
+            DayOverviewScreen(
+                api = api,
+                settings = settings,
+                bounds = bounds,
+                onBack = { onShowOverviewChange(false) },
+                onOpenDay = { date ->
+                    val month = date.take(7)
+                    pendingDay = date
+                    onShowOverviewChange(false)
+                    if (selectedMonth != month) {
+                        selectedMonth = month
+                    } else {
+                        scope.launch {
+                            val target = pendingDay
+                            pendingDay = null
+                            if (target != null) scrollToDay(target)
                         }
                     }
-                }
-            }
-        }
-
-        if (loading && items.isEmpty()) {
+                },
+            )
+        } else if (loading && items.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
         } else if (error.isNotBlank() && items.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(24.dp),
+                ) {
                     Text(error, color = MaterialTheme.colorScheme.error)
                     Spacer(Modifier.height(12.dp))
                     androidx.compose.material3.Button(onClick = { loadFirstPage() }) { Text("Retry") }
@@ -350,6 +291,9 @@ fun GalleryScreen(
                                 requireUnconsumed = false,
                                 pass = PointerEventPass.Initial,
                             )
+                            if (galleryHeaderBounds?.contains(down.position) == true) {
+                                return@awaitEachGesture
+                            }
                             val pointerId = down.id
                             var dx = 0f
                             var dy = 0f
@@ -388,6 +332,66 @@ fun GalleryScreen(
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
+                val currentBounds = bounds
+                if (currentBounds != null) {
+                    item(
+                        key = "gallery-header",
+                        span = { GridItemSpan(maxLineSpan) },
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onGloballyPositioned { coordinates ->
+                                    galleryHeaderBounds = coordinates.boundsInParent()
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "Day ${visibleDay ?: "—"}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    "Swipe ← → to change day",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (currentBounds.buckets.isNotEmpty()) {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    contentPadding = PaddingValues(vertical = 4.dp),
+                                ) {
+                                    item {
+                                        FilterChip(
+                                            selected = selectedMonth == null,
+                                            onClick = {
+                                                pendingDay = null
+                                                selectedMonth = null
+                                            },
+                                            label = { Text("All · ${currentBounds.total}") },
+                                        )
+                                    }
+                                    items(currentBounds.buckets, key = { it.month }) { bucket ->
+                                        FilterChip(
+                                            selected = selectedMonth == bucket.month,
+                                            onClick = {
+                                                pendingDay = null
+                                                selectedMonth = if (selectedMonth == bucket.month) null else bucket.month
+                                            },
+                                            label = { Text("${bucket.month} · ${bucket.count}") },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 gridItems(
                     items = cells,
                     key = { it.key },
@@ -468,20 +472,18 @@ fun GalleryScreen(
                     }
                 }
             }
-        }
-    }
 
-    val openIndex = viewerIndex
-    if (openIndex != null && items.isNotEmpty()) {
-        PhotoViewer(
-            items = items,
-            initialIndex = openIndex.coerceIn(0, items.lastIndex),
-            settings = settings,
-            api = api,
-            onClose = { viewerIndex = null },
-        )
-    }
-    }
+            val openIndex = viewerIndex
+            if (openIndex != null && items.isNotEmpty()) {
+                PhotoViewer(
+                    items = items,
+                    initialIndex = openIndex.coerceIn(0, items.lastIndex),
+                    settings = settings,
+                    api = api,
+                    onClose = { viewerIndex = null },
+                )
+            }
+        }
     }
 }
 
