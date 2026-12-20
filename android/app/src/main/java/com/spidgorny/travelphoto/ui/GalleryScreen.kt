@@ -2,6 +2,8 @@ package com.spidgorny.travelphoto.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +19,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -25,14 +28,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +54,7 @@ import com.spidgorny.travelphoto.data.MediaItemDto
 import com.spidgorny.travelphoto.data.absoluteUrl
 import kotlinx.coroutines.launch
 import java.time.YearMonth
+import kotlin.math.abs
 
 @Composable
 fun GalleryScreen(settings: AppSettings) {
@@ -63,6 +71,8 @@ fun GalleryScreen(settings: AppSettings) {
     var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var viewerIndex by remember { mutableStateOf<Int?>(null) }
+    val gridState = rememberLazyGridState()
+    val cells = remember(items) { buildGalleryCells(items) }
 
     fun rangeForMonth(month: String?): Pair<String?, String?> {
         if (month == null) return null to null
@@ -90,6 +100,7 @@ fun GalleryScreen(settings: AppSettings) {
                 )
                 items = page.items
                 nextCursor = page.nextCursor
+                gridState.scrollToItem(0)
             } catch (caught: Exception) {
                 error = caught.message ?: "Failed to load gallery"
                 items = emptyList()
@@ -100,27 +111,73 @@ fun GalleryScreen(settings: AppSettings) {
         }
     }
 
-    fun loadNextPage() {
+    suspend fun loadNextPageAwait(): Boolean {
         val cursor = nextCursor
-        if (cursor == null || loadingMore || loading) return
+        if (cursor == null || loadingMore || loading) return false
         loadingMore = true
-        scope.launch {
-            try {
-                val (from, to) = rangeForMonth(selectedMonth)
-                val page = api.loadMedia(
-                    section = settings.sectionName,
-                    cursor = cursor,
-                    from = from,
-                    to = to,
-                    limit = 60,
-                )
-                items = items + page.items
-                nextCursor = page.nextCursor
-            } catch (caught: Exception) {
-                error = caught.message ?: "Failed to load more"
-            } finally {
-                loadingMore = false
-            }
+        return try {
+            val (from, to) = rangeForMonth(selectedMonth)
+            val page = api.loadMedia(
+                section = settings.sectionName,
+                cursor = cursor,
+                from = from,
+                to = to,
+                limit = 60,
+            )
+            items = items + page.items
+            nextCursor = page.nextCursor
+            true
+        } catch (caught: Exception) {
+            error = caught.message ?: "Failed to load more"
+            false
+        } finally {
+            loadingMore = false
+        }
+    }
+
+    fun loadNextPage() {
+        if (nextCursor == null || loadingMore || loading) return
+        scope.launch { loadNextPageAwait() }
+    }
+
+    fun targetDay(list: List<MediaItemDto>, currentDate: String, direction: Int): String? {
+        val dates = list.map { it.date }.distinct()
+        val currentPosition = dates.indexOf(currentDate)
+        if (currentPosition < 0) return null
+        val targetPosition = currentPosition + direction
+        return if (targetPosition in dates.indices) dates[targetPosition] else null
+    }
+
+    suspend fun navigateDay(direction: Int) {
+        if (loading || items.isEmpty()) return
+        var snapshot = items
+        val currentIndex = gridState.firstVisibleItemIndex.coerceIn(0, snapshot.lastIndex)
+        val currentDate = snapshot[currentIndex].date
+        var targetDate = targetDay(snapshot, currentDate, direction)
+        while (targetDate == null && direction > 0 && nextCursor != null) {
+            if (!loadNextPageAwait()) break
+            snapshot = items
+            targetDate = targetDay(snapshot, currentDate, direction)
+        }
+        if (targetDate == null) return
+        val targetFlatIndex = snapshot.indexOfFirst { it.date == targetDate }
+        if (targetFlatIndex >= 0) {
+            val headersBefore = snapshot.subList(0, targetFlatIndex)
+                .map { it.date }
+                .distinct()
+                .size
+            gridState.animateScrollToItem(targetFlatIndex + headersBefore)
+        }
+    }
+
+    val onDaySwipe = rememberUpdatedState<(Int) -> Unit> { direction ->
+        scope.launch { navigateDay(direction) }
+    }
+
+    val visibleDay by remember(cells) {
+        derivedStateOf {
+            val index = gridState.firstVisibleItemIndex.coerceIn(0, (cells.size - 1).coerceAtLeast(0))
+            cells.getOrNull(index)?.date
         }
     }
 
@@ -148,6 +205,24 @@ fun GalleryScreen(settings: AppSettings) {
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                if (visibleDay != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Day $visibleDay",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            "Swipe ← → to change day",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 if (currentBounds.buckets.isNotEmpty()) {
                     LazyRow(
@@ -190,46 +265,108 @@ fun GalleryScreen(settings: AppSettings) {
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 110.dp),
-                modifier = Modifier.fillMaxSize(),
+                state = gridState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        val threshold = 72.dp.toPx()
+                        awaitEachGesture {
+                            val down = awaitFirstDown(
+                                requireUnconsumed = false,
+                                pass = PointerEventPass.Initial,
+                            )
+                            val pointerId = down.id
+                            var dx = 0f
+                            var dy = 0f
+                            var decided = false
+                            var horizontal = false
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                if (!change.pressed) break
+                                val delta = change.position - change.previousPosition
+                                dx += delta.x
+                                dy += delta.y
+                                if (!decided) {
+                                    val absX = abs(dx)
+                                    val absY = abs(dy)
+                                    if (absX > threshold && absX > absY) {
+                                        decided = true
+                                        horizontal = true
+                                    } else if (absY > threshold && absY >= absX) {
+                                        break
+                                    }
+                                }
+                                if (decided && horizontal) {
+                                    change.consume()
+                                }
+                            }
+                            if (decided && horizontal) {
+                                when {
+                                    dx <= -threshold -> onDaySwipe.value(1)
+                                    dx >= threshold -> onDaySwipe.value(-1)
+                                }
+                            }
+                        }
+                    },
                 contentPadding = PaddingValues(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                itemsIndexed(items, key = { _, item -> item.filePath }) { index, item ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .background(Color(0xFF1E293B))
-                            .clickable { viewerIndex = index },
-                    ) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(settings.absoluteUrl(item.thumbnailUrl))
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = item.fileName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                gridItems(
+                    items = cells,
+                    key = { it.key },
+                    span = { cell ->
+                        if (cell.isHeader) GridItemSpan(maxLineSpan) else GridItemSpan(1)
+                    },
+                ) { cell ->
+                    val item = cell.item
+                    if (item == null) {
                         Text(
-                            text = item.date,
-                            color = Color.White,
-                            fontSize = 9.sp,
+                            text = cell.date,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .background(Color.Black.copy(alpha = 0.55f))
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
                         )
-                        if (item.mediaKind == "video") {
-                            Text(
-                                text = "▶",
-                                color = Color.White,
-                                fontSize = 16.sp,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(4.dp),
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                                .background(Color(0xFF1E293B))
+                                .clickable { viewerIndex = cell.itemIndex },
+                        ) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(settings.absoluteUrl(item.thumbnailUrl))
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = item.fileName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
                             )
+                            Text(
+                                text = item.date,
+                                color = Color.White,
+                                fontSize = 9.sp,
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .background(Color.Black.copy(alpha = 0.55f))
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                            )
+                            if (item.mediaKind == "video") {
+                                Text(
+                                    text = "▶",
+                                    color = Color.White,
+                                    fontSize = 16.sp,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(4.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -268,5 +405,32 @@ fun GalleryScreen(settings: AppSettings) {
             onClose = { viewerIndex = null },
         )
     }
+    }
+}
+
+private data class GalleryCell(
+    val key: String,
+    val date: String,
+    val item: MediaItemDto? = null,
+    val itemIndex: Int = -1,
+) {
+    val isHeader: Boolean get() = item == null
+}
+
+private fun buildGalleryCells(items: List<MediaItemDto>): List<GalleryCell> = buildList {
+    var lastDate: String? = null
+    items.forEachIndexed { index, item ->
+        if (item.date != lastDate) {
+            add(GalleryCell(key = "day:${item.date}", date = item.date))
+            lastDate = item.date
+        }
+        add(
+            GalleryCell(
+                key = "photo:${item.filePath}",
+                date = item.date,
+                item = item,
+                itemIndex = index,
+            ),
+        )
     }
 }
