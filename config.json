@@ -36,6 +36,12 @@
       "dockerPath": "/media/nas/photo/new",
       "linuxPath": "/media/nas/photo/new",
       "macPath": "/Volumes/photo/new"
+    },
+    {
+      "name": "stefan-photos",
+      "dockerPath": "/media/stefan/StefanPhotos",
+      "linuxPath": "/media/stefan/StefanPhotos",
+      "macPath": "/Volumes/stefan/StefanPhotos"
     }
   ]
 }

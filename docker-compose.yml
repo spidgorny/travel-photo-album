@@ -49,6 +49,10 @@ services:
         source: ${MEDIA_ROOT_HOST_PATH:-/Volumes/photo}
         target: ${MEDIA_ROOT_CONTAINER_PATH:-/media/nas/photo}
         read_only: false
+      - type: bind
+        source: ${STEFAN_PHOTOS_HOST_PATH:-/Volumes/stefan/StefanPhotos}
+        target: ${STEFAN_PHOTOS_CONTAINER_PATH:-/media/stefan/StefanPhotos}
+        read_only: false
     develop:
       watch:
         - action: sync+restart
@@ -211,6 +215,10 @@ services:
         source: ${MEDIA_ROOT_HOST_PATH:-/Volumes/photo}
         target: ${MEDIA_ROOT_CONTAINER_PATH:-/media/nas/photo}
         read_only: true
+      - type: bind
+        source: ${STEFAN_PHOTOS_HOST_PATH:-/Volumes/stefan/StefanPhotos}
+        target: ${STEFAN_PHOTOS_CONTAINER_PATH:-/media/stefan/StefanPhotos}
+        read_only: true
     command: ["pnpm", "index:visual"]
 
   visual-worker:
@@ -252,6 +260,10 @@ services:
       - type: bind
         source: ${MEDIA_ROOT_HOST_PATH:-/Volumes/photo}
         target: ${MEDIA_ROOT_CONTAINER_PATH:-/media/nas/photo}
+        read_only: true
+      - type: bind
+        source: ${STEFAN_PHOTOS_HOST_PATH:-/Volumes/stefan/StefanPhotos}
+        target: ${STEFAN_PHOTOS_CONTAINER_PATH:-/media/stefan/StefanPhotos}
         read_only: true
     develop:
       watch:
@@ -320,6 +332,10 @@ services:
         target: ${MEDIA_ROOT_CONTAINER_PATH:-/media/nas/photo}
         read_only: true
       - type: bind
+        source: ${STEFAN_PHOTOS_HOST_PATH:-/Volumes/stefan/StefanPhotos}
+        target: ${STEFAN_PHOTOS_CONTAINER_PATH:-/media/stefan/StefanPhotos}
+        read_only: true
+      - type: bind
         source: ${FACE_PEOPLE_HOST_PATH:-./people.json}
         target: /app/people.json
         read_only: true
@@ -377,6 +393,10 @@ services:
         source: ${MEDIA_ROOT_HOST_PATH:-/Volumes/photo}
         target: ${MEDIA_ROOT_CONTAINER_PATH:-/media/nas/photo}
         read_only: true
+      - type: bind
+        source: ${STEFAN_PHOTOS_HOST_PATH:-/Volumes/stefan/StefanPhotos}
+        target: ${STEFAN_PHOTOS_CONTAINER_PATH:-/media/stefan/StefanPhotos}
+        read_only: true
 
   media-worker:
     build:
@@ -417,6 +437,10 @@ services:
       - type: bind
         source: ${MEDIA_ROOT_HOST_PATH:-/Volumes/photo}
         target: ${MEDIA_ROOT_CONTAINER_PATH:-/media/nas/photo}
+        read_only: true
+      - type: bind
+        source: ${STEFAN_PHOTOS_HOST_PATH:-/Volumes/stefan/StefanPhotos}
+        target: ${STEFAN_PHOTOS_CONTAINER_PATH:-/media/stefan/StefanPhotos}
         read_only: true
     develop:
       watch:
@@ -486,6 +510,10 @@ services:
         source: ${MEDIA_ROOT_HOST_PATH:-/Volumes/photo}
         target: ${MEDIA_ROOT_CONTAINER_PATH:-/media/nas/photo}
         read_only: true
+      - type: bind
+        source: ${STEFAN_PHOTOS_HOST_PATH:-/Volumes/stefan/StefanPhotos}
+        target: ${STEFAN_PHOTOS_CONTAINER_PATH:-/media/stefan/StefanPhotos}
+        read_only: true
     extra_hosts:
       - "host.docker.internal:host-gateway"
     develop:
@@ -547,6 +575,10 @@ services:
       - type: bind
         source: ${MEDIA_ROOT_HOST_PATH:-/Volumes/photo}
         target: ${MEDIA_ROOT_CONTAINER_PATH:-/media/nas/photo}
+        read_only: true
+      - type: bind
+        source: ${STEFAN_PHOTOS_HOST_PATH:-/Volumes/stefan/StefanPhotos}
+        target: ${STEFAN_PHOTOS_CONTAINER_PATH:-/media/stefan/StefanPhotos}
         read_only: true
     develop:
       watch:

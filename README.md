@@ -229,6 +229,7 @@ Important defaults from `.env.example`:
 - `DESCRIPTION_WORKER_OLLAMA_BASE_URL` defaults the Docker description worker to `http://host.docker.internal:11434` so it can use Ollama running on the host
 - `DESCRIPTION_WORKER_EMBEDDED_OLLAMA=1` re-enables the fallback Ollama daemon inside the `description-worker` container if you need it
 - `MEDIA_ROOT_HOST_PATH` maps your host media path into Docker worker containers
+- `STEFAN_PHOTOS_HOST_PATH` maps the additional StefanPhotos collection (default `/Volumes/stefan/StefanPhotos` on macOS, `/mnt/stefan/StefanPhotos` on the server) into containers at `STEFAN_PHOTOS_CONTAINER_PATH` (default `/media/stefan/StefanPhotos`)
 
 ### 4. Start the app
 
