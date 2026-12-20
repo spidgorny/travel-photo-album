@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +37,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.spidgorny.travelphoto.data.AppSettings
@@ -64,11 +74,19 @@ fun PhotoViewer(
             pageSpacing = 12.dp,
         ) { page ->
             val item = items[page]
-            ZoomableImage(
-                model = settings.absoluteUrl(item.imageUrl),
-                description = item.fileName,
-                modifier = Modifier.fillMaxSize(),
-            )
+            if (item.mediaKind == "video") {
+                VideoPlayer(
+                    url = settings.absoluteUrl(item.imageUrl),
+                    description = item.fileName,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                ZoomableImage(
+                    model = settings.absoluteUrl(item.imageUrl),
+                    description = item.fileName,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
         Row(
             modifier = Modifier
@@ -86,6 +104,71 @@ fun PhotoViewer(
                     color = Color.White,
                     style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoPlayer(
+    url: String,
+    description: String,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var errorMessage by remember(url) { mutableStateOf<String?>(null) }
+    val player = remember(url) {
+        ExoPlayer.Builder(context)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                true,
+            )
+            .build()
+            .apply {
+                setMediaItem(MediaItem.fromUri(url))
+                playWhenReady = true
+                prepare()
+            }
+    }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                errorMessage = error.message ?: error.errorCodeName
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            player.removeListener(listener)
+            player.release()
+        }
+    }
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        AndroidView(
+            factory = { viewContext ->
+                PlayerView(viewContext).apply {
+                    contentDescription = description
+                    useController = true
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                    this.player = player
+                }
+            },
+            update = { view ->
+                if (view.player !== player) view.player = player
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (errorMessage != null) {
+            Surface(color = Color.Black.copy(alpha = 0.75f)) {
+                Text(
+                    text = "Cannot play video: $errorMessage",
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(16.dp),
                 )
             }
         }

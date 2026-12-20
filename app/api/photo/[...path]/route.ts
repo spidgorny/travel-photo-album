@@ -1,6 +1,3 @@
-import fs from "fs";
-import { Readable } from "stream";
-import mime from "mime-types";
 import invariant from "tiny-invariant";
 import { getConfig, type ConfigSection } from "../../../../lib/config/config";
 import {
@@ -9,6 +6,10 @@ import {
 	jsonError,
 } from "../../../../lib/api/api-route";
 import { joinContainedSectionPath } from "../../../../lib/media/files";
+import {
+	buildMediaResponse,
+	MediaStreamError,
+} from "../../../../lib/media/media-stream";
 
 interface PhotoErrorResponse {
 	sectionId?: string;
@@ -25,7 +26,7 @@ interface RouteContext {
 	}>;
 }
 
-export async function GET(_request: Request, { params }: RouteContext) {
+export async function GET(request: Request, { params }: RouteContext) {
 	const { path: pathSegments = [] } = await params;
 	const [sectionInput, ...filePath] = pathSegments;
 	if (!filePath.length || !isSafePathSegments(filePath))
@@ -38,34 +39,14 @@ export async function GET(_request: Request, { params }: RouteContext) {
 		invariant(section, "section");
 		invariant(section.path, "section.path");
 		fullPath = joinContainedSectionPath(section.path, filePath);
-		if (fullPath.toLowerCase().endsWith("mp4")) {
-			throw new Error("MP4 preview");
-		}
-		const mimeType = mime.lookup(fullPath) || "application/octet-stream";
-		const stat = fs.statSync(fullPath);
-		const etag = createStatEtag(stat);
-		if (_request.headers.get("if-none-match") === etag) {
-			return new Response(null, {
-				status: 304,
-				headers: {
-					"Cache-Control": "public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800",
-					"Access-Control-Allow-Origin": "*",
-					ETag: etag,
-				},
-			});
-		}
-		const stream = fs.createReadStream(fullPath);
-
-		return new Response(Readable.toWeb(stream) as ReadableStream, {
-			status: 200,
-			headers: {
-				"Content-Type": mimeType,
-				"Cache-Control": "public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800",
-				"Access-Control-Allow-Origin": "*",
-				ETag: etag,
-			},
-		});
+		return await buildMediaResponse(request, fullPath);
 	} catch (error) {
+		if (error instanceof MediaStreamError) {
+			return Response.json(
+				{ status: "error", message: error.message },
+				{ status: error.status, headers: { "Access-Control-Allow-Origin": "*" } },
+			);
+		}
 		return Response.json(
 			jsonError(error, {
 				sectionId: sectionInput,
@@ -75,8 +56,4 @@ export async function GET(_request: Request, { params }: RouteContext) {
 			{ status: 500, headers: { "Access-Control-Allow-Origin": "*" } },
 		);
 	}
-}
-
-function createStatEtag(stat: fs.Stats) {
-	return `"${stat.size}-${Math.trunc(stat.mtimeMs)}"`;
 }
