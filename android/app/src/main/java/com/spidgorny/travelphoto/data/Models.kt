@@ -75,6 +75,28 @@ data class DaysPageResponse(
 )
 
 @Serializable
+data class UploadCheckFile(
+    val fileName: String,
+    val sizeBytes: Long,
+)
+
+@Serializable
+data class UploadCheckRequest(
+    val section: String,
+    val files: List<UploadCheckFile>,
+)
+
+@Serializable
+data class UploadCheckResponse(
+    val sectionId: Int = 0,
+    val sectionName: String = "",
+    val total: Int = 0,
+    val uploaded: Int = 0,
+    val pending: Int = 0,
+    val statuses: List<Boolean> = emptyList(),
+)
+
+@Serializable
 data class UploadInitRequest(
     val section: String,
     val fileName: String,

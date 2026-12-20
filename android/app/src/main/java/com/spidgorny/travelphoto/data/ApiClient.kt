@@ -98,6 +98,15 @@ class ApiClient(private val baseUrl: String, private val uploadToken: String = "
         return builder
     }
 
+    suspend fun checkUploads(request: UploadCheckRequest): UploadCheckResponse =
+        json.decodeFromString(
+            executeText(
+                uploadRequestBuilder("/api/uploads/check")
+                    .post(json.encodeToString(request).toRequestBody("application/json".toMediaType()))
+                    .build(),
+            ),
+        )
+
     suspend fun initUpload(request: UploadInitRequest): UploadInitResponse =
         json.decodeFromString(
             executeText(

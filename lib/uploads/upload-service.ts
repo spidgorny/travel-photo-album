@@ -9,7 +9,11 @@ import { writeStoredMetaForFile } from "../media/file-meta.ts";
 import { formatDayKey, joinContainedSectionPath } from "../media/files.ts";
 import { ThumbQueue } from "../media/thumb-queue.ts";
 import { serializeSectionForWorker, thumbJobActions } from "../media/thumb-jobs.ts";
-import { clearTimelineCache, buildTimelineItemLinks } from "../media/timeline.ts";
+import {
+	clearTimelineCache,
+	buildTimelineItemLinks,
+	getSectionTimeline,
+} from "../media/timeline.ts";
 
 const DEFAULT_MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
 const DEFAULT_CHUNK_SIZE = 4 * 1024 * 1024;
@@ -461,4 +465,55 @@ export async function completeUpload({
 export async function cancelUpload(uploadId: string) {
 	await readSession(uploadId);
 	await cleanupSession(uploadId);
+}
+
+export interface UploadCheckEntry {
+	fileName: string;
+	sizeBytes: number;
+}
+
+export function compareUploadEntries(
+	serverItems: Array<{ fileName: string; sizeBytes?: number | null }>,
+	entries: UploadCheckEntry[],
+) {
+	const exactKeys = new Set<string>();
+	const nameOnlyKeys = new Set<string>();
+	const allNames = new Set<string>();
+	for (const item of serverItems) {
+		if (!item.fileName) continue;
+		allNames.add(item.fileName);
+		if (typeof item.sizeBytes === "number" && item.sizeBytes > 0) {
+			exactKeys.add(`${item.fileName}\u0000${item.sizeBytes}`);
+		} else {
+			nameOnlyKeys.add(item.fileName);
+		}
+	}
+	return entries.map((entry) => {
+		if (!entry.fileName) return false;
+		if (entry.sizeBytes <= 0) return allNames.has(entry.fileName);
+		return (
+			exactKeys.has(`${entry.fileName}\u0000${entry.sizeBytes}`) ||
+			nameOnlyKeys.has(entry.fileName)
+		);
+	});
+}
+
+export async function checkUploadedFiles({
+	section,
+	files,
+}: {
+	section: ConfigSection & { id: number };
+	files: UploadCheckEntry[];
+}) {
+	const serverItems = await getSectionTimeline(section);
+	const statuses = compareUploadEntries(serverItems, files);
+	const uploaded = statuses.filter(Boolean).length;
+	return {
+		sectionId: section.id,
+		sectionName: section.name,
+		total: files.length,
+		uploaded,
+		pending: files.length - uploaded,
+		statuses,
+	};
 }
