@@ -9,7 +9,7 @@ Native Kotlin + Jetpack Compose app for LAN browsing and uploads against the pho
 - Day overview (`/api/media/days`) showing one cover image per day, with scrollable year and month badges; tap a day to jump straight into its timeline photos
 - Fullscreen swipe viewer with pinch zoom and ExoPlayer video playback
 - Share button in the viewer downloads the current photo/video to app cache and opens the Android share sheet via `FileProvider`
-- Pick photos with the system document picker (SAF) so original filenames are preserved, then upload in background via WorkManager
+- Upload view scans every photo in `/DCIM/Camera` via MediaStore, compares filenames/sizes with the server (`POST /api/uploads/check`), shows the latest missing photo and pending count, then uploads pending photos sequentially through WorkManager
 - Resumable chunked uploads (`/api/uploads/init`, `PUT /api/uploads/{id}?offset=`, `GET` status, `/complete`)
 - Upload path is decided by the server from EXIF capture date: `<year>/<year>-<month>/<original-filename>`
 - Identical content at the same path is treated as success; different content returns `409` and is never overwritten

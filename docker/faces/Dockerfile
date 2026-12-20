@@ -42,7 +42,7 @@ COPY config.json ./config.json
 RUN groupadd --gid 1001 nodejs \
 && useradd --uid 1001 --gid 1001 --shell /usr/sbin/nologin --create-home nodejs \
 && mkdir -p /home/nodejs/.insightface /app/data \
-&& chown -R nodejs:nodejs /app /home/nodejs
+&& chown -R nodejs:nodejs /home/nodejs /app/data
 USER nodejs
 
 ENTRYPOINT ["dumb-init", "--"]

@@ -11,7 +11,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -234,7 +233,6 @@ fun UploadScreen(
             requests.first(),
         )
         requests.drop(1).forEach { continuation = continuation.then(it) }
-        uploadTriggered = true
         uploadErrorMessage = ""
         lastUploadSummary = ""
         uploadActive = true
@@ -242,6 +240,7 @@ fun UploadScreen(
         uploadDone = 0
         uploadFailed = 0
         continuation.enqueue()
+        uploadTriggered = true
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
