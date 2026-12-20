@@ -202,6 +202,46 @@ export async function getSectionTimeline(
 	return promise;
 }
 
+export interface TimelineDaySummary {
+	date: string;
+	count: number;
+	cover: TimelineItem;
+}
+
+function filterTimelineItems(
+	items: TimelineItem[],
+	from?: string | null,
+	to?: string | null,
+) {
+	return items.filter((item) => {
+		if (!from && !to) return true;
+		if (item.date === "undated") return false;
+		if (from && item.date < from) return false;
+		if (to && item.date > to) return false;
+		return true;
+	});
+}
+
+export function groupTimelineDays(
+	items: TimelineItem[],
+	options: { from?: string | null; to?: string | null } = {},
+): TimelineDaySummary[] {
+	const filtered = filterTimelineItems(items, options.from, options.to);
+	const days = new Map<string, TimelineDaySummary>();
+	for (const item of filtered) {
+		if (item.date === "undated") continue;
+		const existing = days.get(item.date);
+		if (existing) {
+			existing.count += 1;
+		} else {
+			days.set(item.date, { date: item.date, count: 1, cover: item });
+		}
+	}
+	return [...days.values()].sort((left, right) =>
+		right.date.localeCompare(left.date),
+	);
+}
+
 export async function querySectionTimeline({
 	section,
 	cursor,
@@ -216,13 +256,7 @@ export async function querySectionTimeline({
 	to?: string | null;
 }) {
 	const items = await getSectionTimeline(section);
-	const filtered = items.filter((item) => {
-		if (!from && !to) return true;
-		if (item.date === "undated") return false;
-		if (from && item.date < from) return false;
-		if (to && item.date > to) return false;
-		return true;
-	});
+	const filtered = filterTimelineItems(items, from, to);
 	const offset = decodeCursor(cursor);
 	const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
 	const page = filtered.slice(offset, offset + safeLimit);
@@ -234,6 +268,35 @@ export async function querySectionTimeline({
 		total: filtered.length,
 		nextCursor:
 			nextOffset < filtered.length ? encodeCursor(nextOffset) : null,
+	};
+}
+
+export async function querySectionDays({
+	section,
+	cursor,
+	limit = 100,
+	from,
+	to,
+}: {
+	section: ConfigSection & { id: number };
+	cursor?: string | null;
+	limit?: number;
+	from?: string | null;
+	to?: string | null;
+}) {
+	const items = await getSectionTimeline(section);
+	const allDays = groupTimelineDays(items, { from, to });
+	const offset = decodeCursor(cursor);
+	const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+	const page = allDays.slice(offset, offset + safeLimit);
+	const nextOffset = offset + page.length;
+	return {
+		sectionId: section.id,
+		sectionName: section.name,
+		days: page,
+		total: allDays.length,
+		nextCursor:
+			nextOffset < allDays.length ? encodeCursor(nextOffset) : null,
 	};
 }
 

@@ -26,6 +26,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -71,6 +72,8 @@ fun GalleryScreen(settings: AppSettings) {
     var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var viewerIndex by remember { mutableStateOf<Int?>(null) }
+    var showOverview by remember { mutableStateOf(false) }
+    var pendingDay by remember { mutableStateOf<String?>(null) }
     val gridState = rememberLazyGridState()
     val cells = remember(items) { buildGalleryCells(items) }
 
@@ -82,38 +85,16 @@ fun GalleryScreen(settings: AppSettings) {
         }.getOrDefault(null to null)
     }
 
-    fun loadFirstPage() {
-        if (loading) return
-        loading = true
-        error = ""
-        viewerIndex = null
-        scope.launch {
-            try {
-                val loadedBounds = api.loadBounds(settings.sectionName)
-                bounds = loadedBounds
-                val (from, to) = rangeForMonth(selectedMonth)
-                val page = api.loadMedia(
-                    section = settings.sectionName,
-                    from = from,
-                    to = to,
-                    limit = 60,
-                )
-                items = page.items
-                nextCursor = page.nextCursor
-                gridState.scrollToItem(0)
-            } catch (caught: Exception) {
-                error = caught.message ?: "Failed to load gallery"
-                items = emptyList()
-                nextCursor = null
-            } finally {
-                loading = false
-            }
-        }
+    fun gridIndexForDay(list: List<MediaItemDto>, date: String): Int {
+        val flatIndex = list.indexOfFirst { it.date == date }
+        if (flatIndex < 0) return -1
+        val headersBefore = list.subList(0, flatIndex).map { it.date }.distinct().size
+        return flatIndex + headersBefore
     }
 
     suspend fun loadNextPageAwait(): Boolean {
         val cursor = nextCursor
-        if (cursor == null || loadingMore || loading) return false
+        if (cursor == null || loadingMore) return false
         loadingMore = true
         return try {
             val (from, to) = rangeForMonth(selectedMonth)
@@ -140,6 +121,55 @@ fun GalleryScreen(settings: AppSettings) {
         scope.launch { loadNextPageAwait() }
     }
 
+    suspend fun scrollToDay(date: String) {
+        var snapshot = items
+        while (snapshot.none { it.date == date } && nextCursor != null) {
+            val lastDate = snapshot.lastOrNull()?.date ?: break
+            if (lastDate != "undated" && lastDate < date) break
+            if (!loadNextPageAwait()) break
+            snapshot = items
+        }
+        val index = gridIndexForDay(snapshot, date)
+        if (index >= 0) {
+            gridState.scrollToItem(index)
+        }
+    }
+
+    fun loadFirstPage() {
+        if (loading) return
+        loading = true
+        error = ""
+        viewerIndex = null
+        scope.launch {
+            try {
+                val loadedBounds = api.loadBounds(settings.sectionName)
+                bounds = loadedBounds
+                val (from, to) = rangeForMonth(selectedMonth)
+                val page = api.loadMedia(
+                    section = settings.sectionName,
+                    from = from,
+                    to = to,
+                    limit = 60,
+                )
+                items = page.items
+                nextCursor = page.nextCursor
+                gridState.scrollToItem(0)
+                val target = pendingDay
+                if (target != null) {
+                    scrollToDay(target)
+                    pendingDay = null
+                }
+            } catch (caught: Exception) {
+                error = caught.message ?: "Failed to load gallery"
+                items = emptyList()
+                nextCursor = null
+                pendingDay = null
+            } finally {
+                loading = false
+            }
+        }
+    }
+
     fun targetDay(list: List<MediaItemDto>, currentDate: String, direction: Int): String? {
         val dates = list.map { it.date }.distinct()
         val currentPosition = dates.indexOf(currentDate)
@@ -160,13 +190,9 @@ fun GalleryScreen(settings: AppSettings) {
             targetDate = targetDay(snapshot, currentDate, direction)
         }
         if (targetDate == null) return
-        val targetFlatIndex = snapshot.indexOfFirst { it.date == targetDate }
-        if (targetFlatIndex >= 0) {
-            val headersBefore = snapshot.subList(0, targetFlatIndex)
-                .map { it.date }
-                .distinct()
-                .size
-            gridState.animateScrollToItem(targetFlatIndex + headersBefore)
+        val targetIndex = gridIndexForDay(snapshot, targetDate)
+        if (targetIndex >= 0) {
+            gridState.animateScrollToItem(targetIndex)
         }
     }
 
@@ -181,11 +207,38 @@ fun GalleryScreen(settings: AppSettings) {
         }
     }
 
+    LaunchedEffect(settings.sectionName, settings.baseUrl) {
+        showOverview = false
+        pendingDay = null
+    }
+
     LaunchedEffect(settings.sectionName, settings.baseUrl, selectedMonth) {
         loadFirstPage()
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
+    if (showOverview) {
+        DayOverviewScreen(
+            api = api,
+            settings = settings,
+            bounds = bounds,
+            onBack = { showOverview = false },
+            onOpenDay = { date ->
+                val month = date.take(7)
+                pendingDay = date
+                showOverview = false
+                if (selectedMonth != month) {
+                    selectedMonth = month
+                } else {
+                    scope.launch {
+                        val target = pendingDay
+                        pendingDay = null
+                        if (target != null) scrollToDay(target)
+                    }
+                }
+            },
+        )
+    } else {
     Column(modifier = Modifier.fillMaxSize()) {
         val currentBounds = bounds
         if (currentBounds != null) {
@@ -206,14 +259,13 @@ fun GalleryScreen(settings: AppSettings) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (visibleDay != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "Day $visibleDay",
+                            "Day ${visibleDay ?: "—"}",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -222,6 +274,14 @@ fun GalleryScreen(settings: AppSettings) {
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                    TextButton(
+                        onClick = {
+                            viewerIndex = null
+                            showOverview = true
+                        },
+                    ) {
+                        Text("Day overview")
                     }
                 }
                 if (currentBounds.buckets.isNotEmpty()) {
@@ -232,7 +292,10 @@ fun GalleryScreen(settings: AppSettings) {
                         item {
                             FilterChip(
                                 selected = selectedMonth == null,
-                                onClick = { selectedMonth = null },
+                                onClick = {
+                                    pendingDay = null
+                                    selectedMonth = null
+                                },
                                 label = { Text("All") },
                             )
                         }
@@ -240,6 +303,7 @@ fun GalleryScreen(settings: AppSettings) {
                             FilterChip(
                                 selected = selectedMonth == bucket.month,
                                 onClick = {
+                                    pendingDay = null
                                     selectedMonth = if (selectedMonth == bucket.month) null else bucket.month
                                 },
                                 label = { Text("${bucket.month} · ${bucket.count}") },
@@ -404,6 +468,7 @@ fun GalleryScreen(settings: AppSettings) {
             settings = settings,
             onClose = { viewerIndex = null },
         )
+    }
     }
     }
 }

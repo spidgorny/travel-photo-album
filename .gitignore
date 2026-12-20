@@ -48,3 +48,6 @@ android/**/*.aab
 *.iml
 
 android/.kotlin/
+
+!android/app/src/main/java/com/spidgorny/travelphoto/data/
+!android/app/src/main/java/com/spidgorny/travelphoto/data/**
