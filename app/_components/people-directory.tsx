@@ -68,7 +68,7 @@ export function PeopleDirectory({
 	const targetPerson = useMemo(() => {
 		if (!selectedPeople.length) return null;
 		const known = selectedPeople.filter(
-			(person) => person.known && person.name.trim().length > 0,
+			(person) => person.name.trim().length > 0,
 		);
 		if (!known.length) return selectedPeople[0];
 		return known.reduce((best, person) =>

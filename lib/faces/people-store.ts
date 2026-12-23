@@ -676,7 +676,7 @@ export async function mergePeopleMany({
 	} else {
 		const known = records.filter(
 			(record): record is StoredPersonRecord =>
-				Boolean(record?.known && record.name.trim().length > 0),
+				record !== null && record.name.trim().length > 0,
 		);
 		resolvedTargetId = known[0]?.id ?? ids[0];
 	}
