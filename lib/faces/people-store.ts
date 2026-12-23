@@ -72,7 +72,11 @@ interface PhotoMember {
 }
 
 let clientProvider: typeof getThumbKvClient = getThumbKvClient;
-let clusterCache: { model: string; map: ClusterIndex } | null = null;
+let clusterCache: {
+	model: string;
+	map: ClusterIndex;
+	dirty: Set<string>;
+} | null = null;
 
 export function setPeopleStoreClientProvider(provider: typeof getThumbKvClient) {
 	clientProvider = provider;
@@ -99,9 +103,14 @@ function photosKey(id: string) {
 	return `${PEOPLE_NAMESPACE}:photos:${id}`;
 }
 
-function clusterKey(model: string) {
+function legacyClusterKey(model: string) {
 	const hash = crypto.createHash("sha1").update(model).digest("hex");
 	return `${PEOPLE_NAMESPACE}:clusters:${hash}`;
+}
+
+function clusterHashKey(model: string) {
+	const hash = crypto.createHash("sha1").update(model).digest("hex");
+	return `${PEOPLE_NAMESPACE}:clusters:v2:${hash}`;
 }
 
 const indexKey = `${PEOPLE_NAMESPACE}:index`;
@@ -196,51 +205,122 @@ async function deletePersonRecord(id: string) {
 	await client.del(photosKey(id));
 }
 
+function parseClusterEntries(raw: unknown): ClusterIndex {
+	const map: ClusterIndex = {};
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return map;
+	for (const [id, value] of Object.entries(raw as Record<string, Partial<ClusterEntry>>)) {
+		const centroid = normalizeEmbedding(value?.centroid);
+		if (!centroid) continue;
+		map[id] = {
+			centroid,
+			count: typeof value?.count === "number" ? value.count : 1,
+			updatedAt: typeof value?.updatedAt === "string" ? value.updatedAt : "",
+		};
+	}
+	return map;
+}
+
+async function writeClusterEntries(
+	client: Record<string, (...args: unknown[]) => Promise<unknown>>,
+	key: string,
+	entries: Array<[string, ClusterEntry]>,
+) {
+	if (!entries.length) return;
+	const chunkSize = 500;
+	for (let offset = 0; offset < entries.length; offset += chunkSize) {
+		const chunk = entries.slice(offset, offset + chunkSize);
+		const multi = (client as unknown as {
+			multi?: () => {
+				hSet: (key: string, field: string, value: string) => unknown;
+				exec: () => Promise<unknown>;
+			};
+		}).multi;
+		if (typeof multi === "function") {
+			const tx = multi.call(client);
+			for (const [id, entry] of chunk) {
+				tx.hSet(key, id, JSON.stringify(entry));
+			}
+			await tx.exec();
+			continue;
+		}
+		for (const [id, entry] of chunk) {
+			await client.hSet(key, id, JSON.stringify(entry));
+		}
+	}
+}
+
+function markClusterDirty(id: string) {
+	clusterCache?.dirty.add(id);
+}
+
 async function loadClusterIndex(model: string): Promise<ClusterIndex> {
 	if (clusterCache?.model === model) return clusterCache.map;
 	const client = await getPeopleClient();
-	const raw = await client.get(clusterKey(model));
-	let map: ClusterIndex = {};
-	if (typeof raw === "string" && raw) {
+	const hashKey = clusterHashKey(model);
+	const legacyRaw = await client.get(legacyClusterKey(model));
+	if (typeof legacyRaw === "string" && legacyRaw) {
+		let migrated: ClusterIndex = {};
 		try {
-			const parsed = JSON.parse(raw) as Record<string, Partial<ClusterEntry>>;
-			for (const [id, entry] of Object.entries(parsed)) {
-				const centroid = normalizeEmbedding(entry?.centroid);
-				if (!centroid) continue;
-				map[id] = {
-					centroid,
-					count: typeof entry.count === "number" ? entry.count : 1,
-					updatedAt: typeof entry.updatedAt === "string" ? entry.updatedAt : "",
-				};
-			}
+			migrated = parseClusterEntries(JSON.parse(legacyRaw));
 		} catch {
-			map = {};
+			migrated = {};
+		}
+		if (Object.keys(migrated).length > 0) {
+			await writeClusterEntries(client, hashKey, Object.entries(migrated));
+			await client.del(legacyClusterKey(model));
+			clusterCache = { model, map: migrated, dirty: new Set() };
+			return migrated;
 		}
 	}
-	clusterCache = { model, map };
+	const rawHash = await client.hGetAll(hashKey);
+	const hashFields =
+		rawHash && typeof rawHash === "object" && !Array.isArray(rawHash)
+			? Object.entries(rawHash as Record<string, unknown>)
+			: [];
+	const map: ClusterIndex = {};
+	for (const [id, raw] of hashFields) {
+		try {
+			const parsed = JSON.parse(
+				typeof raw === "string" ? raw : String(raw),
+			) as Partial<ClusterEntry>;
+			const centroid = normalizeEmbedding(parsed?.centroid);
+			if (!centroid) continue;
+			map[id] = {
+				centroid,
+				count: typeof parsed.count === "number" ? parsed.count : 1,
+				updatedAt:
+					typeof parsed.updatedAt === "string" ? parsed.updatedAt : "",
+			};
+		} catch {
+			// Ignore a malformed cluster entry.
+		}
+	}
+	clusterCache = { model, map, dirty: new Set() };
 	return map;
 }
 
 export async function flushPeopleClusterIndex() {
-	if (!clusterCache) return;
+	if (!clusterCache || clusterCache.dirty.size === 0) return;
 	const client = await getPeopleClient();
-	await client.set(clusterKey(clusterCache.model), JSON.stringify(clusterCache.map));
+	const hashKey = clusterHashKey(clusterCache.model);
+	const entries: Array<[string, ClusterEntry]> = [];
+	for (const id of clusterCache.dirty) {
+		const entry = clusterCache.map[id];
+		if (entry) entries.push([id, entry]);
+	}
+	await writeClusterEntries(client, hashKey, entries);
+	clusterCache.dirty.clear();
 }
 
 async function removeClusterEntry(id: string, model?: string) {
 	const effectiveModel = model || getFaceModelName();
 	const client = await getPeopleClient();
-	const raw = await client.get(clusterKey(effectiveModel));
-	if (typeof raw !== "string" || !raw) return;
-	try {
-		const parsed = JSON.parse(raw) as Record<string, unknown>;
-		if (!(id in parsed)) return;
-		delete parsed[id];
-		await client.set(clusterKey(effectiveModel), JSON.stringify(parsed));
-		if (clusterCache?.model === effectiveModel) {
-			delete clusterCache.map[id];
-		}
-	} catch {}
+	await loadClusterIndex(effectiveModel);
+	await client.hDel(clusterHashKey(effectiveModel), id);
+	if (clusterCache?.model === effectiveModel) {
+		delete clusterCache.map[id];
+		clusterCache.dirty.delete(id);
+	}
 }
 
 function encodePhotoMember(sectionName: string, filePath: string) {
@@ -365,9 +445,11 @@ export async function indexFaceMetadataForPeople({
 				);
 				entry.count = total;
 				entry.updatedAt = now;
+				markClusterDirty(assignedId);
 			} else {
 				assignedId = `${UNKNOWN_PREFIX}${sha1(`${model}:${face.faceId}`).slice(0, 12)}`;
 				clusterMap[assignedId] = { centroid: embedding, count: 1, updatedAt: now };
+				markClusterDirty(assignedId);
 			}
 		} else {
 			assignedId = `${UNKNOWN_PREFIX}${sha1(`${model}:${face.faceId}`).slice(0, 12)}`;

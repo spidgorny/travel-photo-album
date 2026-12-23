@@ -22,6 +22,7 @@ import type { StoredFaceMetadata } from "../lib/media/files-types.ts";
 function createFaceKvFake() {
 	const values = new Map<string, string>();
 	const sets = new Map<string, Set<string>>();
+	const hashes = new Map<string, Map<string, string>>();
 	const client = {
 		async get(key: string) {
 			return values.get(key) ?? null;
@@ -39,6 +40,23 @@ function createFaceKvFake() {
 		async del(key: string) {
 			values.delete(key);
 			return 1;
+		},
+		async hGetAll(key: string) {
+			const hash = hashes.get(key);
+			return hash ? Object.fromEntries(hash) : {};
+		},
+		async hSet(key: string, field: string, value: string) {
+			const hash = hashes.get(key) ?? new Map<string, string>();
+			hash.set(field, value);
+			hashes.set(key, hash);
+			return 1;
+		},
+		async hDel(key: string, field: string) {
+			const hash = hashes.get(key);
+			if (!hash) return 0;
+			const deleted = hash.delete(field) ? 1 : 0;
+			if (!hash.size) hashes.delete(key);
+			return deleted;
 		},
 		async mGet(keys: string[]) {
 			return keys.map((key) => values.get(key) ?? null);

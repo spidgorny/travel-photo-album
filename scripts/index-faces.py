@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import glob
 import hashlib
 import json
 import os
 import sys
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -87,6 +89,24 @@ def parse_args() -> argparse.Namespace:
         help="Minimum cosine similarity for a known-person match (default: 0.45).",
     )
     parser.add_argument(
+        "--workers",
+        type=int,
+        default=0,
+        help=(
+            "Standalone mode worker processes. Default: auto "
+            "(min(4, CPU/2)); use 1 to disable multiprocessing."
+        ),
+    )
+    parser.add_argument(
+        "--ort-threads",
+        type=int,
+        default=0,
+        help=(
+            "ONNX Runtime intra-op threads per process. Default: env "
+            "FACE_ORT_THREADS or auto (split across standalone workers)."
+        ),
+    )
+    parser.add_argument(
         "--worker",
         action="store_true",
         help=(
@@ -95,6 +115,36 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     return parser.parse_args()
+
+
+def env_int(name: str, default: int = 0) -> int:
+    try:
+        value = int(os.environ.get(name, ""))
+        return value if value > 0 else default
+    except ValueError:
+        return default
+
+
+def resolve_workers(args: argparse.Namespace) -> int:
+    if args.workers > 0:
+        return max(1, args.workers)
+    configured = env_int("FACE_INDEX_WORKERS", 0)
+    if configured > 0:
+        return configured
+    cpu_count = os.cpu_count() or 2
+    return min(4, max(1, cpu_count // 2))
+
+
+def resolve_ort_threads(args: argparse.Namespace, workers: int = 1) -> int:
+    if args.ort_threads > 0:
+        return args.ort_threads
+    configured = env_int("FACE_ORT_THREADS", 0)
+    if configured > 0:
+        return configured
+    if workers > 1:
+        cpu_count = os.cpu_count() or workers
+        return max(1, cpu_count // workers)
+    return 0
 
 
 def main() -> int:
@@ -118,63 +168,391 @@ def main() -> int:
         print("No matching sections found", file=sys.stderr)
         return 1
 
-    analysis = create_analysis(args)
-    people_index = load_people_index(
-        analysis,
-        Path(args.people_file).expanduser() if args.people_file else None,
+    tasks, skipped = collect_pending_tasks(
+        sections,
+        redis_client,
+        kv_prefix,
+        args.force,
+        args.limit,
     )
+    if not tasks:
+        suffix = f" limit={args.limit}" if args.limit > 0 else ""
+        print(f"done processed=0 indexed=0 skipped={skipped}{suffix}")
+        return 0
 
-    processed = 0
-    indexed = 0
+    workers = resolve_workers(args)
+    if workers <= 1 or len(tasks) <= 1:
+        analysis = create_analysis(args)
+        people_index = load_people_index(
+            analysis,
+            Path(args.people_file).expanduser() if args.people_file else None,
+        )
+        return run_sequential(
+            args,
+            tasks,
+            skipped,
+            redis_client,
+            kv_prefix,
+            analysis,
+            people_index,
+        )
+    return run_parallel(args, tasks, skipped, kv_prefix, workers)
+
+
+def collect_pending_tasks(
+    sections: list[dict[str, Any]],
+    redis_client: redis.Redis,
+    kv_prefix: str,
+    force: bool,
+    limit: int,
+) -> tuple[list[tuple[dict[str, Any], list[str], Path]], int]:
+    tasks: list[tuple[dict[str, Any], list[str], Path]] = []
     skipped = 0
+    batch: list[tuple[dict[str, Any], list[str], Path]] = []
+    batch_size = 256
+
+    def process_batch() -> bool:
+        nonlocal skipped
+        if not batch:
+            return True
+        if force:
+            selected = batch
+        else:
+            pipe = redis_client.pipeline(transaction=False)
+            key_counts: list[int] = []
+            for section, relative_parts, _ in batch:
+                keys = get_face_keys(kv_prefix, section, relative_parts)
+                key_counts.append(len(keys))
+                for key in keys:
+                    pipe.exists(key)
+            results = pipe.execute()
+            selected = []
+            offset = 0
+            for task, count in zip(batch, key_counts):
+                if any(results[offset:offset + count]):
+                    skipped += 1
+                else:
+                    selected.append(task)
+                offset += count
+        for task in selected:
+            if limit > 0 and len(tasks) >= limit:
+                batch.clear()
+                return False
+            tasks.append(task)
+        batch.clear()
+        return True
+
+    stop = False
     for section in sections:
         section_label = f"[{section['id']}] {section['name']}"
         section_path = Path(section["path"])
         if not section_path.exists():
             print(f"skip {section_label}: missing path {section_path}", file=sys.stderr)
             continue
-
         for image_path in iter_image_files(section_path):
-            relative_parts = list(PurePosixPath(image_path.relative_to(section_path).as_posix()).parts)
-            if not args.force and face_metadata_exists(redis_client, kv_prefix, section, relative_parts):
-                skipped += 1
-                continue
+            relative_parts = list(
+                PurePosixPath(image_path.relative_to(section_path).as_posix()).parts
+            )
+            batch.append((section, relative_parts, image_path))
+            if len(batch) >= batch_size:
+                if not process_batch():
+                    stop = True
+                    break
+        if stop:
+            break
+    if not stop:
+        process_batch()
+    return tasks, skipped
 
-            try:
-                face_metadata = analyze_image(
-                    analysis,
-                    args.model,
-                    image_path,
-                    relative_parts,
-                    people_index,
-                    args.match_threshold,
-                )
-                write_face_metadata(redis_client, kv_prefix, section, relative_parts, face_metadata)
-                indexed += 1
-                print(
-                    f"indexed {section_label} {PurePosixPath(*relative_parts)} "
-                    f"faces={len(face_metadata.get('faces', []))} "
-                    f"people={','.join(face_metadata.get('personNames', [])) or '-'}"
-                )
-            except Exception as error:  # noqa: BLE001
-                print(f"error {section_label} {image_path}: {error}", file=sys.stderr)
 
-            processed += 1
-            if args.limit > 0 and processed >= args.limit:
-                print(
-                    f"done processed={processed} indexed={indexed} skipped={skipped} limit={args.limit}"
-                )
-                return 0
-
-    print(f"done processed={processed} indexed={indexed} skipped={skipped}")
+def run_sequential(
+    args: argparse.Namespace,
+    tasks: list[tuple[dict[str, Any], list[str], Path]],
+    skipped: int,
+    redis_client: redis.Redis,
+    kv_prefix: str,
+    analysis: FaceAnalysis,
+    people_index: list[dict[str, Any]],
+) -> int:
+    processed = 0
+    indexed = 0
+    for section, relative_parts, image_path in tasks:
+        section_label = f"[{section['id']}] {section['name']}"
+        try:
+            face_metadata = analyze_image(
+                analysis,
+                args.model,
+                image_path,
+                relative_parts,
+                people_index,
+                args.match_threshold,
+            )
+            write_face_metadata(redis_client, kv_prefix, section, relative_parts, face_metadata)
+            indexed += 1
+            print(
+                f"indexed {section_label} {PurePosixPath(*relative_parts)} "
+                f"faces={len(face_metadata.get('faces', []))} "
+                f"people={','.join(face_metadata.get('personNames', [])) or '-'}"
+            )
+        except Exception as error:  # noqa: BLE001
+            print(f"error {section_label} {image_path}: {error}", file=sys.stderr)
+        processed += 1
+    suffix = f" limit={args.limit}" if args.limit > 0 and processed >= args.limit else ""
+    print(f"done processed={processed} indexed={indexed} skipped={skipped}{suffix}")
     return 0
+
+
+def _worker_init(config: dict[str, Any]) -> None:
+    analysis = create_analysis_values(
+        model=config["model"],
+        providers=config["providers"],
+        ctx_id=config["ctx_id"],
+        det_size=config["det_size"],
+        ort_threads=config["ort_threads"],
+    )
+    people_path = Path(config["people_file"]).expanduser() if config["people_file"] else None
+    people_index = load_people_index(analysis, people_path)
+    redis_client = redis.Redis.from_url(config["kv_url"], decode_responses=True)
+    _WORKER_STATE.update(
+        {
+            "analysis": analysis,
+            "model": config["model"],
+            "people_index": people_index,
+            "match_threshold": config["match_threshold"],
+            "redis_client": redis_client,
+            "kv_prefix": config["kv_prefix"],
+        }
+    )
+
+
+_WORKER_STATE: dict[str, Any] = {}
+
+
+def _worker_process(
+    section: dict[str, Any],
+    relative_parts: list[str],
+    image_path: Path,
+) -> dict[str, Any]:
+    try:
+        face_metadata = analyze_image(
+            _WORKER_STATE["analysis"],
+            _WORKER_STATE["model"],
+            image_path,
+            relative_parts,
+            _WORKER_STATE["people_index"],
+            _WORKER_STATE["match_threshold"],
+        )
+        write_face_metadata(
+            _WORKER_STATE["redis_client"],
+            _WORKER_STATE["kv_prefix"],
+            section,
+            relative_parts,
+            face_metadata,
+        )
+        return {
+            "ok": True,
+            "path": PurePosixPath(*relative_parts).as_posix(),
+            "faces": len(face_metadata.get("faces", [])),
+            "people": face_metadata.get("personNames", []),
+        }
+    except Exception as error:  # noqa: BLE001
+        return {
+            "ok": False,
+            "path": PurePosixPath(*relative_parts).as_posix(),
+            "error": str(error),
+        }
+
+
+def run_parallel(
+    args: argparse.Namespace,
+    tasks: list[tuple[dict[str, Any], list[str], Path]],
+    skipped: int,
+    kv_prefix: str,
+    workers: int,
+) -> int:
+    kv_url = os.environ.get("THUMB_KV_URL", "").strip()
+    ort_threads = resolve_ort_threads(args, workers)
+    providers = [provider.strip() for provider in args.providers.split(",") if provider.strip()]
+    config = {
+        "model": args.model,
+        "providers": providers,
+        "ctx_id": args.ctx_id,
+        "det_size": args.det_size,
+        "ort_threads": ort_threads,
+        "people_file": args.people_file,
+        "match_threshold": args.match_threshold,
+        "kv_url": kv_url,
+        "kv_prefix": kv_prefix,
+    }
+    print(
+        f"workers={workers} ort_threads={ort_threads or 'auto'} pending={len(tasks)} skipped={skipped}",
+        file=sys.stderr,
+    )
+    processed = 0
+    indexed = 0
+    task_iter = iter(tasks)
+    with ProcessPoolExecutor(
+        max_workers=workers,
+        initializer=_worker_init,
+        initargs=(config,),
+    ) as executor:
+        futures: dict[Any, tuple[dict[str, Any], list[str], Path]] = {}
+
+        def fill() -> None:
+            while len(futures) < workers * 3:
+                try:
+                    task = next(task_iter)
+                except StopIteration:
+                    return
+                future = executor.submit(_worker_process, *task)
+                futures[future] = task
+
+        fill()
+        while futures:
+            done, _ = wait(futures.keys(), return_when=FIRST_COMPLETED)
+            for future in done:
+                section, relative_parts, image_path = futures.pop(future)
+                section_label = f"[{section['id']}] {section['name']}"
+                try:
+                    result = future.result()
+                except Exception as error:  # noqa: BLE001
+                    result = {
+                        "ok": False,
+                        "path": PurePosixPath(*relative_parts).as_posix(),
+                        "error": str(error),
+                    }
+                processed += 1
+                if result.get("ok"):
+                    indexed += 1
+                    print(
+                        f"indexed {section_label} {result.get('path')} "
+                        f"faces={result.get('faces', 0)} "
+                        f"people={','.join(result.get('people', [])) or '-'}",
+                        flush=True,
+                    )
+                else:
+                    print(
+                        f"error {section_label} {image_path}: {result.get('error')}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+            fill()
+    suffix = f" limit={args.limit}" if args.limit > 0 and processed >= args.limit else ""
+    print(f"done processed={processed} indexed={indexed} skipped={skipped}{suffix}")
+    return 0
+
+
+def create_analysis_values(
+    *,
+    model: str,
+    providers: list[str],
+    ctx_id: int,
+    det_size: int,
+    ort_threads: int,
+) -> FaceAnalysis:
+    analysis = create_lightweight_analysis(model, providers, ort_threads)
+    if analysis is None:
+        analysis = FaceAnalysis(name=model, providers=providers)
+    analysis.prepare(ctx_id=ctx_id, det_size=(det_size, det_size))
+    return analysis
+
+
+def create_lightweight_analysis(
+    model: str,
+    providers: list[str],
+    ort_threads: int,
+) -> FaceAnalysis | None:
+    """Load only the detection and recognition models used by analysis.get().
+
+    Stock FaceAnalysis builds ONNX sessions for every model in the pack
+    (including unused landmark/gender models), slowing bootstrap and wasting
+    memory. Unknown model packs fall back to the stock loader.
+    """
+    import onnxruntime
+    from insightface.app import FaceAnalysis
+    from insightface.model_zoo.model_zoo import PickableInferenceSession
+    from insightface.model_zoo.scrfd import SCRFD
+    from insightface.model_zoo.arcface_onnx import ArcFaceONNX
+    from insightface.utils import ensure_available
+
+    onnxruntime.set_default_logger_severity(3)
+    root = os.environ.get("INSIGHTFACE_HOME") or os.path.expanduser("~/.insightface")
+    try:
+        model_dir = ensure_available("models", model, root=root)
+    except Exception:
+        return None
+    onnx_files = sorted(glob.glob(os.path.join(model_dir, "*.onnx")))
+
+    def classify(filename: str) -> str | None:
+        base = os.path.basename(filename).lower()
+        if base.startswith("det_") or "scrfd" in base or "retinaface" in base:
+            return "detection"
+        if (
+            base.startswith("w600k")
+            or base.startswith("glintr")
+            or "arcface" in base
+        ):
+            return "recognition"
+        return None
+
+    selected: dict[str, str] = {}
+    for onnx_file in onnx_files:
+        kind = classify(onnx_file)
+        if kind and kind not in selected:
+            selected[kind] = onnx_file
+    if "detection" not in selected or "recognition" not in selected:
+        return None
+
+    session_options = onnxruntime.SessionOptions()
+    if ort_threads and ort_threads > 0:
+        session_options.intra_op_num_threads = ort_threads
+        session_options.inter_op_num_threads = 1
+        session_options.execution_mode = onnxruntime.ExecutionMode.ORT_SEQUENTIAL
+
+    analysis = object.__new__(FaceAnalysis)
+    analysis.models = {}
+    analysis.model_dir = model_dir
+    for kind, onnx_file in selected.items():
+        session = PickableInferenceSession(
+            onnx_file,
+            sess_options=session_options,
+            providers=providers,
+        )
+        inputs = session.get_inputs()
+        input_shape = inputs[0].shape
+        outputs = session.get_outputs()
+        if len(outputs) >= 5:
+            loaded = SCRFD(model_file=onnx_file, session=session)
+        else:
+            height = input_shape[2] if len(input_shape) >= 4 else None
+            width = input_shape[3] if len(input_shape) >= 4 else None
+            if (
+                not isinstance(height, int)
+                or not isinstance(width, int)
+                or height != width
+                or height < 112
+                or height % 16 != 0
+            ):
+                return None
+            loaded = ArcFaceONNX(model_file=onnx_file, session=session)
+        if loaded.taskname in analysis.models:
+            return None
+        analysis.models[loaded.taskname] = loaded
+    if "detection" not in analysis.models or "recognition" not in analysis.models:
+        return None
+    analysis.det_model = analysis.models["detection"]
+    return analysis
 
 
 def create_analysis(args: argparse.Namespace) -> FaceAnalysis:
     providers = [provider.strip() for provider in args.providers.split(",") if provider.strip()]
-    analysis = FaceAnalysis(name=args.model, providers=providers)
-    analysis.prepare(ctx_id=args.ctx_id, det_size=(args.det_size, args.det_size))
-    return analysis
+    return create_analysis_values(
+        model=args.model,
+        providers=providers,
+        ctx_id=args.ctx_id,
+        det_size=args.det_size,
+        ort_threads=resolve_ort_threads(args, 1),
+    )
 
 
 def run_worker(args: argparse.Namespace) -> int:
@@ -310,9 +688,11 @@ def resolve_section_path(section: dict[str, Any]) -> str | None:
 
 
 def iter_image_files(section_path: Path):
-    for file_path in sorted(section_path.rglob("*")):
-        if file_path.is_file() and file_path.suffix.lower() in IMAGE_SUFFIXES:
-            yield file_path
+    for root, dirs, files in os.walk(section_path):
+        dirs.sort()
+        for name in sorted(files):
+            if Path(name).suffix.lower() in IMAGE_SUFFIXES:
+                yield Path(root) / name
 
 
 def face_metadata_exists(

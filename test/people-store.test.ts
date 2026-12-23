@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { test } from "node:test";
 import {
 	indexFaceMetadataForPeople,
@@ -19,6 +20,7 @@ import { getConfig } from "../lib/config/config.ts";
 function createKvFake() {
 	const values = new Map<string, string>();
 	const sets = new Map<string, Set<string>>();
+	const hashes = new Map<string, Map<string, string>>();
 	const client = {
 		async get(key: string) {
 			return values.get(key) ?? null;
@@ -31,8 +33,26 @@ function createKvFake() {
 			for (const key of keys) {
 				values.delete(key);
 				sets.delete(key);
+				hashes.delete(key);
 			}
 			return keys.length;
+		},
+		async hGetAll(key: string) {
+			const hash = hashes.get(key);
+			return hash ? Object.fromEntries(hash) : {};
+		},
+		async hSet(key: string, field: string, value: string) {
+			const hash = hashes.get(key) ?? new Map<string, string>();
+			hash.set(field, value);
+			hashes.set(key, hash);
+			return 1;
+		},
+		async hDel(key: string, field: string) {
+			const hash = hashes.get(key);
+			if (!hash) return 0;
+			const deleted = hash.delete(field) ? 1 : 0;
+			if (!hash.size) hashes.delete(key);
+			return deleted;
 		},
 		async mGet(keys: string[]) {
 			return keys.map((key) => values.get(key) ?? null);
@@ -121,4 +141,45 @@ test("face indexing creates unknown clusters, memberships, rename and merge", as
 	const afterMerge = (await readStoredFaceDataForFile(section, filePath))?.faces ?? [];
 	assert.equal(afterMerge.every((face) => face.personId === firstId), true);
 	assert.equal((await listPeopleSummaries()).length, 1);
+});
+
+test("legacy cluster JSON string migrates to incremental hash storage", async (t) => {
+	resetPeopleMemoryCache();
+	const kv = createKvFake();
+	setFaceKvClientProvider(async () => kv as never);
+	setPeopleStoreClientProvider(async () => kv as never);
+	t.after(() => {
+		setFaceKvClientProvider(null);
+		setPeopleStoreClientProvider(getThumbKvClient);
+		resetPeopleMemoryCache();
+	});
+	process.env.FACE_CLUSTER_THRESHOLD = "0.8";
+	const model = "legacy-model";
+	const modelHash = crypto.createHash("sha1").update(model).digest("hex");
+	const legacyKey = `travel-photo-album:thumb:v1:people:v1:clusters:${modelHash}`;
+	const hashKey = `travel-photo-album:thumb:v1:people:v1:clusters:v2:${modelHash}`;
+	await kv.set(
+		legacyKey,
+		JSON.stringify({
+			"face-cluster-old": { centroid: [1, 0, 0], count: 1, updatedAt: "2026-12-01T00:00:00Z" },
+		}),
+	);
+	const section = { name: "volumes-photo-new", path: "/nonexistent" };
+	await indexFaceMetadataForPeople({
+		section,
+		filePath: ["2024", "migrated.jpg"],
+		faceMetadata: {
+			model,
+			analyzedAt: "2026-12-18T10:00:00Z",
+			faces: [
+				{ faceId: "x", box: { x: 1, y: 1, width: 10, height: 10 }, embedding: [1, 0, 0] },
+			],
+		},
+	});
+	assert.equal(await kv.get(legacyKey), null);
+	const fields = await (kv as unknown as {
+		hGetAll(key: string): Promise<Record<string, string>>;
+	}).hGetAll(hashKey);
+	assert.equal(Object.keys(fields).length, 1);
+	assert.match(Object.keys(fields)[0] ?? "", /^face-cluster-/);
 });

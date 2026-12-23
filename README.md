@@ -351,13 +351,14 @@ Local development and backfill entry points:
 
 ```bash
 uv sync
-uv run python scripts/index-faces.py --section 4 --people-file ./people.json   # maintenance script
+uv run python scripts/index-faces.py --section 4 --people-file ./people.json   # maintenance script (auto-parallel workers)
+uv run python scripts/index-faces.py --section 4 --workers 2 --ort-threads 4   # explicit worker/thread split
 pnpm queue:faces --section 4 --limit 100                                      # resumable queue backfill
 pnpm queue:faces --force                                                      # re-analyze all sections
 pnpm worker:faces                                                             # run the queue worker directly
 ```
 
-`pnpm queue:faces` skips files that already have face metadata in Kvrocks (unless `--force` is passed), so it is resumable. The queue worker persists face metadata in Kvrocks **before** updating the Typesense text entry's `person_names`, then retries Typesense projection updates without rerunning InsightFace. Full `pnpm index:search` rebuilds also merge face records. The standalone Python script remains available as a maintenance entry point; prefer the queue path for normal operation so Typesense stays synchronized immediately.
+`pnpm queue:faces` skips files that already have face metadata in Kvrocks (unless `--force` is passed), so it is resumable. The queue worker persists face metadata in Kvrocks **before** updating the Typesense text entry's `person_names`, then retries Typesense projection updates without rerunning InsightFace. Full `pnpm index:search` rebuilds also merge face records. The standalone Python script remains available as a maintenance entry point; prefer the queue path for normal operation so Typesense stays synchronized immediately. Standalone mode now loads only the InsightFace detection/recognition models, pipelines existence checks, and processes images in parallel (`--workers`, auto by default; override with `FACE_INDEX_WORKERS` and `--ort-threads`/`FACE_ORT_THREADS`). The queue worker keeps its Python processes warm so the model is loaded once per process.
 
 Face jobs build a people directory and unknown-face clusters in Kvrocks (`FACE_CLUSTER_THRESHOLD`, default `0.45`). Open `/people` to browse known people and unknown face groups, click through to all photos for a person, and name/rename an identity. Face boxes are shown in the photo lightbox with links to each person. After changing models or upgrading from older face records, rebuild the directory from stored face embeddings without rerunning detection:
 
