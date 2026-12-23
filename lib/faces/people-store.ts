@@ -707,8 +707,10 @@ export async function getPersonSummary(personId: string): Promise<PersonSummary 
 }
 
 function toPersonSummary(record: StoredPersonRecord, photoCount: number): PersonSummary {
-	const displayName = record.name.trim()
-		? record.name.trim()
+	const trimmedName = record.name.trim();
+	const known = record.known || trimmedName.length > 0;
+	const displayName = trimmedName
+		? trimmedName
 		: record.known
 			? record.id
 			: "Unknown person";
@@ -716,7 +718,7 @@ function toPersonSummary(record: StoredPersonRecord, photoCount: number): Person
 		id: record.id,
 		name: record.name,
 		displayName,
-		known: record.known,
+		known,
 		photoCount,
 		coverUrl: record.cover
 			? buildFaceCropPath(

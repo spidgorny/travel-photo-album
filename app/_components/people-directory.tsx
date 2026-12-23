@@ -40,10 +40,10 @@ export function PeopleDirectory({
 	pageSize?: number;
 	loadError?: string;
 }) {
+	const initialResolvedTab =
+		initialTab ?? (initialPeople.some((person) => person.known) ? "known" : "unknown");
 	const [query, setQuery] = useState(initialQuery);
-	const [tab, setTab] = useState<"known" | "unknown">(
-		initialTab ?? (initialPeople.some((person) => person.known) ? "known" : "unknown"),
-	);
+	const [tab, setTab] = useState<"known" | "unknown">(initialResolvedTab);
 	const [page, setPage] = useState(initialPage);
 	const [people, setPeople] = useState(initialPeople);
 	const [total, setTotal] = useState(initialTotal);
@@ -63,7 +63,10 @@ export function PeopleDirectory({
 	const [merging, setMerging] = useState(false);
 	const [mergeError, setMergeError] = useState("");
 	const [mergeMessage, setMergeMessage] = useState("");
-	const skipInitialFetch = useRef(true);
+	const lastLoadedKeyRef = useRef(
+		`${initialResolvedTab}|${initialQuery.trim()}|${initialPage}|${pageSize}|0`,
+	);
+	const pageCacheRef = useRef(new Map<string, PeopleApiResponse>());
 
 	const selectedPeople = useMemo(() => Object.values(selectedById), [selectedById]);
 	const targetPerson = useMemo(() => {
@@ -78,15 +81,31 @@ export function PeopleDirectory({
 	}, [selectedPeople]);
 
 	useEffect(() => {
-		if (skipInitialFetch.current) {
-			skipInitialFetch.current = false;
+		const normalizedQuery = query.trim();
+		const cacheKey = `${tab}|${normalizedQuery}|${page}|${pageSize}`;
+		const requestKey = `${cacheKey}|${refreshTick}`;
+		if (requestKey === lastLoadedKeyRef.current) return;
+		const applyPayload = (payload: PeopleApiResponse) => {
+			setPeople(payload.people ?? []);
+			setTotal(payload.total ?? 0);
+			setKnownCount(payload.knownCount ?? 0);
+			setUnknownCount(payload.unknownCount ?? 0);
+			setPage(payload.page ?? page);
+			setPageCount(Math.max(1, payload.pageCount ?? 1));
+			setFetchError("");
+			setLoading(false);
+		};
+		const cached = pageCacheRef.current.get(cacheKey);
+		if (cached) {
+			lastLoadedKeyRef.current = requestKey;
+			applyPayload(cached);
 			return;
 		}
 		const controller = new AbortController();
 		const timer = setTimeout(() => {
 			const params = new URLSearchParams({
 				tab,
-				q: query.trim(),
+				q: normalizedQuery,
 				page: String(page),
 				limit: String(pageSize),
 			});
@@ -98,21 +117,16 @@ export function PeopleDirectory({
 					if (!response.ok) {
 						throw new Error(payload?.message || `HTTP ${response.status}`);
 					}
-					setPeople(payload?.people ?? []);
-					setTotal(payload?.total ?? 0);
-					setKnownCount(payload?.knownCount ?? 0);
-					setUnknownCount(payload?.unknownCount ?? 0);
-					setPage(payload?.page ?? page);
-					setPageCount(Math.max(1, payload?.pageCount ?? 1));
+					if (payload) pageCacheRef.current.set(cacheKey, payload);
+					lastLoadedKeyRef.current = requestKey;
+					if (payload) applyPayload(payload);
 				})
 				.catch((caught) => {
 					if (controller.signal.aborted) return;
 					setFetchError(caught instanceof Error ? caught.message : String(caught));
-				})
-				.finally(() => {
-					if (!controller.signal.aborted) setLoading(false);
+					setLoading(false);
 				});
-		}, 200);
+		}, 150);
 		return () => {
 			clearTimeout(timer);
 			controller.abort();
@@ -164,6 +178,7 @@ export function PeopleDirectory({
 			const displayName = payload?.person?.displayName ?? targetPerson.displayName;
 			setSelectedById({});
 			setMergeName("");
+			pageCacheRef.current.clear();
 			setMergeMessage(
 				`Merged ${mergedCount} selected face${mergedCount === 1 ? "" : "s"} into ${displayName}.`,
 			);
@@ -304,10 +319,7 @@ export function PeopleDirectory({
 				</div>
 			) : (
 				<div
-					className={[
-						"grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6",
-						loading ? "opacity-60" : "",
-					].join(" ")}
+					className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6"
 					aria-busy={loading}
 				>
 					{people.map((person) => {
