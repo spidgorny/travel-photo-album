@@ -5,6 +5,7 @@ import {
 	indexFaceMetadataForPeople,
 	listPeopleSummaries,
 	mergePeople,
+	mergePeopleMany,
 	renamePerson,
 	resetPeopleMemoryCache,
 	setPeopleStoreClientProvider,
@@ -182,4 +183,61 @@ test("legacy cluster JSON string migrates to incremental hash storage", async (t
 	}).hGetAll(hashKey);
 	assert.equal(Object.keys(fields).length, 1);
 	assert.match(Object.keys(fields)[0] ?? "", /^face-cluster-/);
+});
+
+test("mergePeopleMany merges several selected clusters into one person and optionally names it", async (t) => {
+	resetPeopleMemoryCache();
+	const kv = createKvFake();
+	setFaceKvClientProvider(async () => kv as never);
+	setPeopleStoreClientProvider(async () => kv as never);
+	t.after(() => {
+		setFaceKvClientProvider(null);
+		setPeopleStoreClientProvider(getThumbKvClient);
+		resetPeopleMemoryCache();
+	});
+	process.env.FACE_CLUSTER_THRESHOLD = "0.99";
+	const section = { name: "volumes-photo-new", path: "/nonexistent" };
+	const vectors = [
+		[1, 0, 0],
+		[0, 1, 0],
+		[0, 0, 1],
+	];
+	const ids: string[] = [];
+	for (const [index, embedding] of vectors.entries()) {
+		const filePath = ["2024", `multi-${index}.jpg`];
+		await indexFaceMetadataForPeople({
+			section,
+			filePath,
+			faceMetadata: {
+				model: "multi-model",
+				analyzedAt: "2026-12-18T10:00:00Z",
+				faces: [
+					{
+						faceId: `f-${index}`,
+						box: { x: 1, y: 1, width: 10, height: 10 },
+						embedding,
+					},
+				],
+			},
+		});
+		const stored = await readStoredFaceDataForFile(section, filePath);
+		ids.push(stored?.faces?.[0]?.personId ?? "");
+	}
+	assert.equal(new Set(ids).size, 3);
+	const result = await mergePeopleMany({
+		personIds: ids,
+		targetId: ids[0],
+		name: "Combined Person",
+	});
+	assert.equal(result.person.id, ids[0]);
+	assert.equal(result.person.displayName, "Combined Person");
+	assert.equal(result.person.known, true);
+	assert.equal(result.person.photoCount, 3);
+	assert.equal(result.mergedIds.length, 2);
+	const summaries = await listPeopleSummaries();
+	assert.equal(summaries.length, 1);
+	await assert.rejects(
+		mergePeopleMany({ personIds: [ids[0]] }),
+		/at least two/i,
+	);
 });

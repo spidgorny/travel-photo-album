@@ -35,8 +35,6 @@ export interface StoredPersonRecord {
 	name: string;
 	known: boolean;
 	model?: string;
-	/** Sensitive biometric centroid; never returned from public API helpers. */
-	centroid?: number[];
 	aliases: string[];
 	cover?: PersonCover;
 	createdAt: string;
@@ -77,14 +75,21 @@ let clusterCache: {
 	map: ClusterIndex;
 	dirty: Set<string>;
 } | null = null;
+let summariesCache: { expiresAt: number; items: PersonSummary[] } | null = null;
+
+export function invalidatePeopleSummariesCache() {
+	summariesCache = null;
+}
 
 export function setPeopleStoreClientProvider(provider: typeof getThumbKvClient) {
 	clientProvider = provider;
 	clusterCache = null;
+	summariesCache = null;
 }
 
 export function resetPeopleMemoryCache() {
 	clusterCache = null;
+	summariesCache = null;
 }
 
 async function getPeopleClient() {
@@ -145,7 +150,6 @@ function parsePersonRecord(raw: string | null, fallbackId?: string): StoredPerso
 		const parsed = JSON.parse(raw) as Partial<StoredPersonRecord>;
 		const id = typeof parsed.id === "string" && parsed.id ? parsed.id : fallbackId;
 		if (!id) return null;
-		const centroid = normalizeEmbedding(parsed.centroid) ?? undefined;
 		const cover =
 			parsed.cover &&
 			typeof parsed.cover === "object" &&
@@ -163,7 +167,6 @@ function parsePersonRecord(raw: string | null, fallbackId?: string): StoredPerso
 			name: typeof parsed.name === "string" ? parsed.name : "",
 			known: parsed.known === true,
 			model: typeof parsed.model === "string" && parsed.model ? parsed.model : undefined,
-			centroid,
 			aliases: Array.isArray(parsed.aliases)
 				? parsed.aliases.filter((entry): entry is string => typeof entry === "string")
 				: [],
@@ -196,6 +199,7 @@ async function writePersonRecord(record: StoredPersonRecord) {
 	const client = await getPeopleClient();
 	await client.set(recordKey(record.id), JSON.stringify(record));
 	await client.sAdd(indexKey, record.id);
+	summariesCache = null;
 }
 
 async function deletePersonRecord(id: string) {
@@ -203,6 +207,7 @@ async function deletePersonRecord(id: string) {
 	await client.del(recordKey(id));
 	await client.sRem(indexKey, id);
 	await client.del(photosKey(id));
+	summariesCache = null;
 }
 
 function parseClusterEntries(raw: unknown): ClusterIndex {
@@ -315,7 +320,6 @@ export async function flushPeopleClusterIndex() {
 async function removeClusterEntry(id: string, model?: string) {
 	const effectiveModel = model || getFaceModelName();
 	const client = await getPeopleClient();
-	await loadClusterIndex(effectiveModel);
 	await client.hDel(clusterHashKey(effectiveModel), id);
 	if (clusterCache?.model === effectiveModel) {
 		delete clusterCache.map[id];
@@ -458,9 +462,6 @@ export async function indexFaceMetadataForPeople({
 		const record = await getRecord(assignedId);
 		record.known = false;
 		record.model = model;
-		if (clusterMap?.[assignedId]) {
-			record.centroid = clusterMap[assignedId].centroid;
-		}
 		if (!record.cover) {
 			record.cover = selectCover(record, section.name, relativePath, face);
 		}
@@ -649,6 +650,54 @@ export async function mergePeople(targetId: string, sourceId: string): Promise<P
 	return (await getPersonSummary(targetId))!;
 }
 
+export async function mergePeopleMany({
+	personIds,
+	targetId,
+	name,
+}: {
+	personIds: string[];
+	targetId?: string;
+	name?: string;
+}): Promise<{ person: PersonSummary; mergedIds: string[] }> {
+	const ids = [...new Set(personIds.map((id) => id.trim()).filter(Boolean))];
+	if (ids.length < 2) {
+		throw new Error("Select at least two people to merge");
+	}
+	const records = await Promise.all(ids.map((id) => readPersonRecord(id)));
+	const missingIndex = records.findIndex((record) => !record);
+	if (missingIndex >= 0) {
+		throw new Error(`Person not found: ${ids[missingIndex]}`);
+	}
+	let resolvedTargetId = targetId?.trim() || "";
+	if (resolvedTargetId) {
+		if (!ids.includes(resolvedTargetId)) {
+			throw new Error("targetId must be one of the selected people");
+		}
+	} else {
+		const known = records.filter(
+			(record): record is StoredPersonRecord =>
+				Boolean(record?.known && record.name.trim().length > 0),
+		);
+		resolvedTargetId = known[0]?.id ?? ids[0];
+	}
+	const sourceIds = ids.filter((id) => id !== resolvedTargetId);
+	for (const sourceId of sourceIds) {
+		await mergePeople(resolvedTargetId, sourceId);
+	}
+	const trimmedName = typeof name === "string" ? name.trim() : "";
+	if (trimmedName) {
+		const current = await readPersonRecord(resolvedTargetId);
+		if (current && current.name !== trimmedName) {
+			await renamePerson(resolvedTargetId, trimmedName);
+		}
+	}
+	const person = await getPersonSummary(resolvedTargetId);
+	if (!person) {
+		throw new Error(`Person not found: ${resolvedTargetId}`);
+	}
+	return { person, mergedIds: sourceIds };
+}
+
 export async function getPersonSummary(personId: string): Promise<PersonSummary | null> {
 	const record = await readPersonRecord(personId);
 	if (!record) return null;
@@ -682,14 +731,73 @@ function toPersonSummary(record: StoredPersonRecord, photoCount: number): Person
 	};
 }
 
+async function readPhotoCounts(
+	client: Record<string, (...args: unknown[]) => Promise<unknown>>,
+	ids: string[],
+): Promise<Map<string, number>> {
+	const counts = new Map<string, number>();
+	const chunkSize = 500;
+	for (let offset = 0; offset < ids.length; offset += chunkSize) {
+		const chunk = ids.slice(offset, offset + chunkSize);
+		const multi = (client as unknown as {
+			multi?: () => {
+				sCard: (key: string) => unknown;
+				exec: () => Promise<unknown[]>;
+			};
+		}).multi;
+		if (typeof multi === "function") {
+			const tx = multi.call(client);
+			for (const id of chunk) {
+				tx.sCard(photosKey(id));
+			}
+			const results = await tx.exec();
+			chunk.forEach((id, index) => {
+				counts.set(id, Number(results[index]) || 0);
+			});
+			continue;
+		}
+		const values = await Promise.all(
+			chunk.map(async (id) => Number(await client.sCard(photosKey(id))) || 0),
+		);
+		chunk.forEach((id, index) => counts.set(id, values[index] ?? 0));
+	}
+	return counts;
+}
+
+async function readPersonRecordsBatched(
+	client: Record<string, (...args: unknown[]) => Promise<unknown>>,
+	ids: string[],
+): Promise<StoredPersonRecord[]> {
+	const records: StoredPersonRecord[] = [];
+	const chunkSize = 500;
+	for (let offset = 0; offset < ids.length; offset += chunkSize) {
+		const chunk = ids.slice(offset, offset + chunkSize);
+		const values = (await client.mGet(chunk.map(recordKey))) as Array<string | null>;
+		values.forEach((raw, index) => {
+			const record = parsePersonRecord(
+				typeof raw === "string" ? raw : null,
+				chunk[index],
+			);
+			if (record) records.push(record);
+		});
+	}
+	return records;
+}
+
 export async function listPeopleSummaries(): Promise<PersonSummary[]> {
-	const records = await listPersonRecords();
+	if (summariesCache && summariesCache.expiresAt > Date.now()) {
+		return summariesCache.items;
+	}
 	const client = await getPeopleClient();
-	const counts = await Promise.all(
-		records.map(async (record) => Number(await client.sCard(photosKey(record.id))) || 0),
-	);
-	return records
-		.map((record, index) => toPersonSummary(record, counts[index] ?? 0))
+	const ids = ((await client.sMembers(indexKey)) as string[]) ?? [];
+	if (!ids.length) {
+		summariesCache = { expiresAt: Date.now() + 3000, items: [] };
+		return [];
+	}
+	const records = await readPersonRecordsBatched(client, ids);
+	const counts = await readPhotoCounts(client, records.map((record) => record.id));
+	const items = records
+		.map((record) => toPersonSummary(record, counts.get(record.id) ?? 0))
 		.filter((person) => person.photoCount > 0)
 		.sort(
 			(left, right) =>
@@ -697,6 +805,57 @@ export async function listPeopleSummaries(): Promise<PersonSummary[]> {
 				left.displayName.localeCompare(right.displayName) ||
 				right.photoCount - left.photoCount,
 		);
+	summariesCache = { expiresAt: Date.now() + 3000, items };
+	return items;
+}
+
+export interface PeopleDirectoryPage {
+	people: PersonSummary[];
+	total: number;
+	knownCount: number;
+	unknownCount: number;
+	page: number;
+	pageSize: number;
+	pageCount: number;
+}
+
+export async function queryPeopleDirectory({
+	tab = "all",
+	query = "",
+	page = 1,
+	pageSize = 120,
+}: {
+	tab?: "all" | "known" | "unknown";
+	query?: string;
+	page?: number;
+	pageSize?: number;
+} = {}): Promise<PeopleDirectoryPage> {
+	const all = await listPeopleSummaries();
+	const knownCount = all.filter((person) => person.known).length;
+	const unknownCount = all.length - knownCount;
+	const normalizedQuery = query.trim().toLowerCase();
+	const filtered = all.filter((person) => {
+		if (tab === "known" && !person.known) return false;
+		if (tab === "unknown" && person.known) return false;
+		if (!normalizedQuery) return true;
+		return [person.displayName, person.name, ...person.aliases]
+			.join(" ")
+			.toLowerCase()
+			.includes(normalizedQuery);
+	});
+	const safePageSize = Math.max(1, Math.min(300, Math.floor(pageSize) || 120));
+	const pageCount = Math.max(1, Math.ceil(filtered.length / safePageSize));
+	const safePage = Math.max(1, Math.min(pageCount, Math.floor(page) || 1));
+	const start = (safePage - 1) * safePageSize;
+	return {
+		people: filtered.slice(start, start + safePageSize),
+		total: filtered.length,
+		knownCount,
+		unknownCount,
+		page: safePage,
+		pageSize: safePageSize,
+		pageCount,
+	};
 }
 
 export async function getPersonPhotoGroups(personId: string): Promise<PersonPhotoGroup[]> {
@@ -782,4 +941,5 @@ export async function clearPeopleNamespace() {
 		await client.del(key);
 	}
 	clusterCache = null;
+	summariesCache = null;
 }

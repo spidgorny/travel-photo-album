@@ -27,7 +27,7 @@ export function PersonMergeForm({
 
 	useEffect(() => {
 		let cancelled = false;
-		fetch("/api/people")
+		fetch("/api/people?tab=known&limit=500")
 			.then((response) => (response.ok ? response.json() : null))
 			.then((payload: { people?: PersonOption[] } | null) => {
 				if (cancelled) return;
