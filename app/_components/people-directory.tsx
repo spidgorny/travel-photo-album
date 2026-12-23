@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { PersonSummary } from "../../lib/faces/people-store";
 import { buildPersonHref } from "../../lib/faces/face-urls";
 
@@ -386,58 +387,59 @@ export function PeopleDirectory({
 				</div>
 			)}
 
-			{selectedPeople.length > 0 ? (
-				<>
-					<div className="h-28" aria-hidden="true" />
-					<div className="fixed bottom-4 left-1/2 z-40 w-[min(94vw,68rem)] -translate-x-1/2 rounded-2xl border border-sky-300/30 bg-slate-950/95 p-3 shadow-2xl shadow-black/60 backdrop-blur">
-						<div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-							<div className="min-w-0 flex-1">
-								<div className="text-sm font-semibold text-white">
-									{selectedPeople.length} selected
+			{selectedPeople.length > 0 ? <div className="h-28" aria-hidden="true" /> : null}
+			{selectedPeople.length > 0 && typeof document !== "undefined"
+				? createPortal(
+						<div className="fixed bottom-4 left-1/2 z-50 w-[min(94vw,68rem)] -translate-x-1/2 rounded-2xl border border-sky-300/30 bg-slate-950/95 p-3 shadow-2xl shadow-black/60 backdrop-blur">
+							<div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+								<div className="min-w-0 flex-1">
+									<div className="text-sm font-semibold text-white">
+										{selectedPeople.length} selected
+									</div>
+									<div className="truncate text-xs text-slate-400">
+										{selectedPeople.length < 2
+											? "Select at least 2 faces to merge."
+											: targetPerson
+												? `Merge into ${targetPerson.displayName}` +
+													(mergeName.trim() ? ` → ${mergeName.trim()}` : "")
+												: ""}
+									</div>
 								</div>
-								<div className="truncate text-xs text-slate-400">
-									{selectedPeople.length < 2
-										? "Select at least 2 faces to merge."
-										: targetPerson
-											? `Merge into ${targetPerson.displayName}` +
-												(mergeName.trim() ? ` → ${mergeName.trim()}` : "")
-											: ""}
-								</div>
+								<input
+									type="text"
+									value={mergeName}
+									onChange={(event) => setMergeName(event.target.value)}
+									placeholder="Name merged person (optional)"
+									className="min-w-52 rounded-xl border border-white/10 bg-slate-900/90 px-3 py-2 text-sm text-white outline-none placeholder:text-slate-500 focus:border-sky-300/50"
+								/>
+								<button
+									type="button"
+									onClick={mergeSelected}
+									disabled={merging || selectedPeople.length < 2}
+									className="rounded-full border border-violet-300/35 bg-violet-300/15 px-4 py-2 text-sm font-medium text-violet-100 transition hover:border-violet-200/50 hover:bg-violet-300/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+								>
+									{merging
+										? "Merging…"
+										: selectedPeople.length < 2
+											? "Select at least 2"
+											: `Merge ${selectedPeople.length} into one`}
+								</button>
+								<button
+									type="button"
+									onClick={clearSelection}
+									disabled={merging}
+									className="rounded-full border border-white/15 bg-white/[0.04] px-3 py-2 text-sm text-slate-300 transition hover:border-white/25 hover:text-white disabled:opacity-50"
+								>
+									Clear
+								</button>
 							</div>
-							<input
-								type="text"
-								value={mergeName}
-								onChange={(event) => setMergeName(event.target.value)}
-								placeholder="Name merged person (optional)"
-								className="min-w-52 rounded-xl border border-white/10 bg-slate-900/90 px-3 py-2 text-sm text-white outline-none placeholder:text-slate-500 focus:border-sky-300/50"
-							/>
-							<button
-								type="button"
-								onClick={mergeSelected}
-								disabled={merging || selectedPeople.length < 2}
-								className="rounded-full border border-violet-300/35 bg-violet-300/15 px-4 py-2 text-sm font-medium text-violet-100 transition hover:border-violet-200/50 hover:bg-violet-300/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-							>
-								{merging
-									? "Merging…"
-									: selectedPeople.length < 2
-										? "Select at least 2"
-										: `Merge ${selectedPeople.length} into one`}
-							</button>
-							<button
-								type="button"
-								onClick={clearSelection}
-								disabled={merging}
-								className="rounded-full border border-white/15 bg-white/[0.04] px-3 py-2 text-sm text-slate-300 transition hover:border-white/25 hover:text-white disabled:opacity-50"
-							>
-								Clear
-							</button>
-						</div>
-						{mergeError ? (
-							<p className="mt-2 text-sm text-rose-300">{mergeError}</p>
-						) : null}
-					</div>
-				</>
-			) : null}
+							{mergeError ? (
+								<p className="mt-2 text-sm text-rose-300">{mergeError}</p>
+							) : null}
+						</div>,
+						document.body,
+					)
+				: null}
 		</div>
 	);
 }
